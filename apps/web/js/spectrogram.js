@@ -7,8 +7,9 @@ import { getWindow, fft, magnitudesDB } from './fft-core.js';
 import { buildColorLUT } from './colormaps.js';
 
 const MARGIN_LEFT = 50;
-const MARGIN_BOTTOM_BASE = 40;
-const MARGIN_BOTTOM_WALLCLOCK = 56;
+// The time axis is the ruler above the canvas (shared/js/timeline.js), so no
+// space is reserved at the bottom. MARGIN_LEFT lines up with --gut in shell.css.
+const MARGIN_BOTTOM = 0;
 
 const CURSOR_COLORS = {
   viridis: '#f15656',
@@ -432,7 +433,7 @@ export class SpectrogramRenderer {
   }
 
   get _marginBottom() {
-    return this.wallClockFn ? MARGIN_BOTTOM_WALLCLOCK : MARGIN_BOTTOM_BASE;
+    return MARGIN_BOTTOM;
   }
 
   _updateCanvasSize() {
@@ -551,8 +552,11 @@ export class SpectrogramRenderer {
   }
 
   setView(start, end) {
-    this.viewStart = Math.max(0, start);
-    this.viewEnd = Math.min(this.totalSamples, end);
+    // View bounds must be whole sample frames: a fractional start becomes a
+    // byte offset that is not a multiple of blockAlign, so the PCM is decoded
+    // mid-sample and renders as full-scale noise.
+    this.viewStart = Math.max(0, Math.floor(start));
+    this.viewEnd = Math.min(this.totalSamples, Math.ceil(end));
     this.render();
   }
 
@@ -765,6 +769,9 @@ export class SpectrogramRenderer {
   }
 
   async _readSamplesRange(startSample, endSample, channel) {
+    // Whole frames only — see setView()
+    startSample = Math.floor(startSample);
+    endSample = Math.floor(endSample);
     const numSamples = endSample - startSample;
     const result = new Float32Array(numSamples);
     let outPos = 0;
@@ -891,7 +898,7 @@ export class SpectrogramRenderer {
 
       // Draw channel label
       this.ctx.fillStyle = '#888';
-      this.ctx.font = '11px monospace';
+      this.ctx.font = '11px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
       const labels = ['L', 'R', 'C', 'LFE', 'LS', 'RS'];
       this.ctx.fillText(labels[ch] || `Ch${ch + 1}`, MARGIN_LEFT + 4, yOffset + 14);
     }
@@ -978,42 +985,8 @@ export class SpectrogramRenderer {
     ctx.strokeStyle = '#555555';
     ctx.lineWidth = 1;
 
-    // Time axis
-    const viewDuration = (this.viewEnd - this.viewStart) / this.wavInfo.sampleRate;
-    const timeStart = this.viewStart / this.wavInfo.sampleRate;
-
     ctx.fillStyle = '#999999';
-    ctx.font = '11px monospace';
-    ctx.textAlign = 'center';
-
-    const hasWallClock = !!this.wallClockFn;
-    const numTimeTicks = Math.max(2, Math.floor(plotW / 100));
-    for (let i = 0; i <= numTimeTicks; i++) {
-      const t = timeStart + (i / numTimeTicks) * viewDuration;
-      const x = MARGIN_LEFT + (i / numTimeTicks) * plotW;
-      ctx.beginPath();
-      ctx.moveTo(x, plotH);
-      ctx.lineTo(x, plotH + 5);
-      ctx.stroke();
-
-      // In live mode, show negative seconds (right edge = "now")
-      if (this._liveIsLive) {
-        const secsFromNow = t - this.totalDuration;
-        const label = secsFromNow >= -0.05 ? '0s' : secsFromNow.toFixed(1) + 's';
-        ctx.fillText(label, x, plotH + 20);
-      } else {
-        ctx.fillText(this._formatTime(t), x, plotH + 20);
-      }
-
-      // Wall clock row below time
-      if (hasWallClock) {
-        ctx.fillStyle = '#7a9ec2';
-        ctx.font = '10px monospace';
-        ctx.fillText(this.wallClockFn(t), x, plotH + 34);
-        ctx.fillStyle = '#999999';
-        ctx.font = '11px monospace';
-      }
-    }
+    ctx.font = '11px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
 
     // Frequency axis
     ctx.textAlign = 'right';
@@ -1040,7 +1013,7 @@ export class SpectrogramRenderer {
       } else {
         label = Math.round(freq).toString();
       }
-      ctx.fillText(label, MARGIN_LEFT - 8, y + 4);
+      ctx.fillText(label, MARGIN_LEFT - 8, Math.max(10, Math.min(plotH - 3, y + 4)));
     }
   }
 
@@ -1138,7 +1111,7 @@ export class SpectrogramRenderer {
         const labelX = Math.max(MARGIN_LEFT + 4, x1 + 4);
         if (labelX < rx2 - 20) {
           const label = isActive ? '\u25CF REC' : 'REC';
-          ctx.font = 'bold 11px monospace';
+          ctx.font = 'bold 11px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
           const tw = ctx.measureText(label).width;
           // Label background
           ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
@@ -1157,11 +1130,8 @@ export class SpectrogramRenderer {
         const x2 = this._timeToX(ann.sessionEnd);
         if (x2 < MARGIN_LEFT || x1 > this.canvas.width) continue;
         ctx.fillStyle = 'rgba(255, 200, 50, 0.15)';
-        ctx.fillRect(Math.max(MARGIN_LEFT, x1), 0, x2 - x1, plotH);
-        ctx.fillStyle = '#ffcc33';
-        ctx.font = '10px monospace';
-        ctx.textAlign = 'left';
-        ctx.fillText(ann.note, Math.max(MARGIN_LEFT + 2, x1 + 2), 14);
+        const left = Math.max(MARGIN_LEFT, x1);
+        ctx.fillRect(left, 0, x2 - left, plotH);
       }
     }
 
@@ -1194,7 +1164,7 @@ export class SpectrogramRenderer {
       ctx.setLineDash([]);
 
       // Labels
-      ctx.font = '10px monospace';
+      ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
       const timeSample = this._xToTime(this._cursorX);
       const freq = this._yToFreq(this._cursorY);
 
@@ -1376,53 +1346,12 @@ export class SpectrogramRenderer {
     this._overviewData = null;
     this._overviewDragging = false;
 
-    // Interaction: click/drag to navigate
-    canvas.addEventListener('mousedown', (e) => {
-      this._overviewDragging = true;
-      this._overviewNavigate(e.offsetX);
-    });
-    canvas.addEventListener('mousemove', (e) => {
-      if (this._overviewDragging) this._overviewNavigate(e.offsetX);
-    });
-    canvas.addEventListener('mouseup', () => { this._overviewDragging = false; });
-    canvas.addEventListener('mouseleave', () => { this._overviewDragging = false; });
-
-    // Touch support on overview
-    canvas.addEventListener('touchstart', (e) => {
-      e.preventDefault();
-      this._overviewDragging = true;
-      const rect = canvas.getBoundingClientRect();
-      this._overviewNavigate(e.touches[0].clientX - rect.left);
-    }, { passive: false });
-    canvas.addEventListener('touchmove', (e) => {
-      e.preventDefault();
-      if (this._overviewDragging) {
-        const rect = canvas.getBoundingClientRect();
-        this._overviewNavigate(e.touches[0].clientX - rect.left);
-      }
-    }, { passive: false });
-    canvas.addEventListener('touchend', () => { this._overviewDragging = false; });
-
     // Resize handling
     new ResizeObserver(() => {
       canvas.width = Math.floor(canvas.clientWidth);
-      canvas.height = 30;
+      canvas.height = Math.max(1, Math.floor(canvas.clientHeight));
       if (this._overviewData) this._drawOverview();
     }).observe(canvas);
-  }
-
-  _overviewNavigate(x) {
-    if (!this._overviewCanvas || !this.wavInfo) return;
-    const frac = x / this._overviewCanvas.width;
-    const centerSample = Math.floor(frac * this.totalSamples);
-    const viewDuration = this.viewEnd - this.viewStart;
-    let newStart = centerSample - viewDuration / 2;
-    let newEnd = newStart + viewDuration;
-    if (newStart < 0) { newEnd -= newStart; newStart = 0; }
-    if (newEnd > this.totalSamples) { newStart -= (newEnd - this.totalSamples); newEnd = this.totalSamples; }
-    this.viewStart = Math.max(0, Math.floor(newStart));
-    this.viewEnd = Math.floor(newEnd);
-    this.render();
   }
 
   async computeOverview() {
@@ -1469,8 +1398,10 @@ export class SpectrogramRenderer {
     this._overviewData = data;
     this._overviewCanvas.classList.add('visible');
     this._overviewCanvas.width = Math.floor(this._overviewCanvas.clientWidth);
-    this._overviewCanvas.height = 30;
+    this._overviewCanvas.height = Math.max(1, Math.floor(this._overviewCanvas.clientHeight));
     this._drawOverview();
+    // Tell the app the overview is finished (it clears the progress message)
+    if (this.onOverviewProgress) this.onOverviewProgress(null);
   }
 
   _drawOverview() {
@@ -1481,9 +1412,8 @@ export class SpectrogramRenderer {
     const data = this._overviewData;
 
     // Clear
-    const isDark = document.body.classList.contains('dark');
-    ctx.fillStyle = isDark ? '#111' : '#d8d8d8';
-    ctx.fillRect(0, 0, w, h);
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    ctx.clearRect(0, 0, w, h);
 
     // Draw waveform (mirrored)
     ctx.fillStyle = isDark ? '#555' : '#888';
@@ -1496,16 +1426,7 @@ export class SpectrogramRenderer {
       ctx.fillRect(x, mid - amp, Math.max(1, Math.ceil(scale)), amp * 2);
     }
 
-    // Viewport indicator
     if (this.totalSamples > 0) {
-      const vx1 = (this.viewStart / this.totalSamples) * w;
-      const vx2 = (this.viewEnd / this.totalSamples) * w;
-      ctx.fillStyle = isDark ? 'rgba(90,159,212,0.25)' : 'rgba(58,122,191,0.2)';
-      ctx.fillRect(vx1, 0, vx2 - vx1, h);
-      ctx.strokeStyle = isDark ? 'rgba(90,159,212,0.6)' : 'rgba(58,122,191,0.5)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(vx1, 0, vx2 - vx1, h);
-
       // Dim areas outside trim bounds
       if (this.trimStart !== null && this.trimEnd !== null) {
         const tx1 = (this.trimStart / this.totalSamples) * w;

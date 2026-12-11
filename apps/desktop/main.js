@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -62,6 +62,95 @@ function createWindow() {
 
   mainWindow.loadFile('index.html');
 }
+
+// ── Application menu ─────────────────────────────────────────────────────
+// The renderer owns the command list (src/commands.js, shared with the web app)
+// and sends the menus it wants, with their enabled / checked state. This adds
+// what only the system can provide: the macOS app menu, text editing, window
+// management and developer tools. Choosing an item sends its id back.
+
+let rendererMenus = [];
+
+function buildAppMenu() {
+  const isMac = process.platform === 'darwin';
+  const send = (id) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('menu-command', id);
+  };
+
+  const toItems = (items, plainHints) => items.map((it) => {
+    if (it.type === 'separator') return { type: 'separator' };
+    const item = {
+      label: String(it.label),
+      type: it.type === 'checkbox' ? 'checkbox' : 'normal',
+      checked: !!it.checked,
+      enabled: it.enabled !== false,
+      click: () => send(it.id),
+    };
+    if (it.accelerator && it.registered) {
+      item.accelerator = it.accelerator;
+    } else if (it.accelerator && !isMac && !plainHints) {
+      // Show the key without taking it away from text fields
+      item.accelerator = it.accelerator;
+      item.registerAccelerator = false;
+    } else if (it.hint) {
+      // macOS cannot show a shortcut without registering it, so it goes in the label
+      item.label = `${item.label} (${it.hint})`;
+    }
+    return item;
+  });
+
+  const build = (plainHints) => {
+    const byId = new Map(rendererMenus.map((m) => [m.id, m]));
+    const ours = (id) => toItems(byId.get(id)?.items || [], plainHints);
+    const sep = (items) => (items.length ? [{ type: 'separator' }] : []);
+
+    const file = ours('file');
+    const edit = ours('edit');
+    const view = ours('view');
+
+    const template = [];
+    if (isMac) template.push({ role: 'appMenu' });
+    template.push({ label: 'File', submenu: [...file, ...sep(file), isMac ? { role: 'close' } : { role: 'quit' }] });
+    template.push({
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
+        { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
+        ...sep(edit), ...edit,
+      ],
+    });
+    template.push({
+      label: 'View',
+      submenu: [
+        ...view, ...sep(view),
+        { role: 'togglefullscreen' },
+        { label: 'Developer', submenu: [{ role: 'reload' }, { role: 'forceReload' }, { role: 'toggleDevTools' }] },
+      ],
+    });
+    for (const menu of rendererMenus) {
+      if (['file', 'edit', 'view', 'help'].includes(menu.id)) continue;
+      template.push({ label: String(menu.label), submenu: toItems(menu.items, plainHints) });
+    }
+    template.push({ role: 'windowMenu' });
+    const help = ours('help');
+    if (help.length) template.push({ role: 'help', submenu: help });
+    return Menu.buildFromTemplate(template);
+  };
+
+  try {
+    return build(false);
+  } catch (err) {
+    // An accelerator the platform rejects must not cost us the whole menu
+    console.error('Menu: falling back to plain shortcut hints:', err.message);
+    return build(true);
+  }
+}
+
+ipcMain.on('set-app-menu', (event, menus) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents || !Array.isArray(menus)) return;
+  rendererMenus = menus.filter((m) => m && typeof m.id === 'string' && Array.isArray(m.items));
+  Menu.setApplicationMenu(buildAppMenu());
+});
 
 // ── Local HTTP server for streaming audio across multiple files ──────────
 // Presents all session files as one continuous WAV file.
@@ -398,6 +487,7 @@ app.on('open-file', (event, filePath) => {
 });
 
 app.whenReady().then(async () => {
+  Menu.setApplicationMenu(buildAppMenu());
   createWindow();
 
   // Send any pending files after window loads

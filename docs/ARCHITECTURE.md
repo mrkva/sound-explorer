@@ -76,17 +76,80 @@ sound-explorer/
 
 ## Shared code
 
-Both apps use the same core modules, kept as local copies (not shared via npm):
+Code that must be the same in both apps lives in `shared/` and is copied into each app by a small script. There is no bundler: the web app stays a plain static folder and the desktop app needs no build step.
+
+```
+shared/js/*   →  apps/desktop/src/     and  apps/web/js/
+shared/css/*  →  apps/desktop/styles/  and  apps/web/css/
+shared/fonts/*  →  apps/desktop/styles/fonts/  and  apps/web/css/fonts/
+shared/html/*   →  into both index.html files, between marker comments
+```
+
+- **Edit the file in `shared/`, never the copy.** Then run `node scripts/sync-shared.mjs` (or `npm run sync` in `apps/desktop`).
+- The copies are committed. CI runs `node scripts/sync-shared.mjs --check` and fails if a copy differs from its source.
+- A new shared file that the web app loads must also be added to `APP_SHELL` in `apps/web/sw.js`.
+- Markup that must be identical in both apps is a partial in `shared/html/`. The sync script writes `shared/html/<name>.html` between `<!-- @shared <name> -->` and `<!-- @end <name> -->` in each `index.html`; never edit between those markers. An element one app does not have carries `data-only="desktop"` or `data-only="web"` and is hidden in the other (`<html data-platform>`).
+
+| Shared file | Purpose |
+|--------|---------|
+| `js/commands.js` | The command list (label + shortcut), the menu structure and `CommandRegistry`. Feeds the keyboard handler, the desktop application menu, the web menu bar and the shortcuts dialog. Each app only binds behaviour to command ids; a command an app does not bind is left out of its menus |
+| `js/theme.js` | Theme handling: `data-theme` on `<html>`, stored choice (light, dark, or same as system), follows the system until one is made |
+| `js/readout.js` | The Position and Clock readouts: click (or press G) to type a time, Enter to jump |
+| `js/timeline.js` | The time ruler, the Files and Regions lanes above the spectrogram, and the navigator below it (overview with a draggable, resizable window that replaces the scrollbar). See "Timeline" below |
+| `js/regions.js` | The Regions list in the inspector (`RegionList`): name with inline rename, range, files, Go to / Export WAV / Delete. Adding a region is the same in both apps: it is created from the selection as "Region N" and its name field opens for typing |
+| `js/tag-suggest.js` | Suggestions for the metadata Tags field from tags used before (local storage key `fre-tags`) |
+| `js/fft-core.js` | Window functions (Hann, Hamming, Blackman, etc.), Cooley-Tukey radix-2 FFT, magnitude computation |
+| `js/colormaps.js` | Six colormap definitions (viridis, magma, inferno, grayscale, green, hot) and `buildColorLUT()` for 256-entry RGBA lookup tables |
+| `js/ixml.js` | Parses and serializes iXML metadata embedded in WAV files |
+| `js/frm.js` | Parses and serializes Field Recording Metadata (FRM) text sidecar files |
+| `css/tokens.css` | Design tokens: colours for both themes, type, the spectrogram canvas colours |
+| `fonts/InterVariable.woff2` | The Inter typeface (SIL Open Font License, text in `fonts/Inter-LICENSE.txt`), loaded by `tokens.css` |
+| `css/shell.css` | The application shell grid (one fixed row per region), the transport, the inspector, the status bar, the web menu bar and the shortcuts dialog |
+| `html/transport.html` | The top bar: two rows of ruled cells (open, export, playback, readouts, speed, gain; selection fields, selection actions, zoom) |
+| `html/display-pane.html` | The inspector's Display tab: spectrogram, frequency, audio device, clock offset and theme settings |
+| `html/regions-pane.html` | The inspector's Regions tab: Add region, Export all, Save list, Load list, and the list |
+| `html/timeline.html` | The ruler and the two lanes (gutter label + track each) |
+| `html/navigator.html` | The navigator row: zoom out / zoom in in the gutter, the overview canvas and its window |
+| `html/status.html` | The status bar: panel toggles, session facts, messages |
+| `html/icons.html` | The SVG icon symbols |
+
+These modules do the same job in both apps but are still separate, diverged copies (candidates for `shared/` later):
 
 | Module | Purpose |
 |--------|---------|
-| `fft-core.js` | Window functions (Hann, Hamming, Blackman, etc.), Cooley-Tukey radix-2 FFT, magnitude computation |
-| `colormaps.js` | Six colormap definitions (viridis, magma, inferno, grayscale, green, hot) and `buildColorLUT()` for 256-entry RGBA lookup tables |
 | `fft-worker.js` | Web Worker: receives PCM data, applies windowing, computes FFT, returns magnitude spectra in dB |
 | `render-worker.js` | Web Worker: converts FFT magnitudes to spectrogram pixels via colormap LUT, returns ImageBitmap |
-| `ixml.js` | Parses and serializes iXML metadata embedded in WAV files |
-| `frm.js` | Parses and serializes Field Recording Metadata (FRM) text sidecar files |
 | `live-capture.js` | Captures live audio via `getUserMedia` + AudioWorklet (ScriptProcessor fallback), ring buffer for spectrogram, optional recording to WAV |
+
+### Regions
+
+Regions are called annotations in the code and in the files. Desktop keeps their bounds in seconds, the web app in samples; both render the list through `RegionList` and both save the same JSON (`{ exportedAt, session, annotations: [{ note, sessionStart, sessionEnd (seconds), wallClockStart, wallClockEnd, segments }] }`).
+
+- A list saved by the web app has no file paths in `segments` (a browser never sees them); desktop works the segments out again from the session when it loads one. The web app also still reads the bare array (bounds in samples) that its older versions saved.
+- "Export all" writes one WAV per region: into a chosen folder on desktop, as one ZIP download on the web (`apps/web/js/zip.js`, stored without compression, 4 GB limit) together with `regions.json`.
+- Desktop can also store regions in the WAV files (iXML SYNC_POINTs) or in `session.frm.txt` and loads them from there; the web app does not load regions from files yet.
+
+### Timeline
+
+The centre column of both apps is `section.center`: timeline (ruler, Files lane, Regions lane), the spectrogram canvas, the navigator. The canvas holds only the spectrogram and the frequency axis; the time axis is the ruler, and file and region names are in the lanes (the canvas keeps the file boundary lines and the region tint).
+
+- The frequency axis is 50 px wide in both renderers (`AXIS_W` on desktop, `MARGIN_LEFT` on web) and equals `--gut` in `shell.css`, so ruler, lanes, plot and navigator share one time scale. Change the three together.
+- `Timeline` knows nothing about either app. Each `app.js` gives it an adapter in **seconds** (`view`, `setView`, `playhead`, `seek`, `selection`, `files`, `regions`, `showFile`, `showRegion`, `live`); the web app converts from samples there. The list is at the top of `timeline.js`.
+- Nothing notifies the timeline. Once per animation frame it compares a small snapshot of that state and redraws only what changed (ruler canvas, lane cells, playhead, selection, navigator window).
+- With timecode the ruler ticks sit on round times of day and the position is the second line; each file places its own ticks, so gaps between files are handled. Without timecode it shows position only; in live mode it counts back from "now".
+- The renderers still compute and draw the overview waveform into `#overview-canvas` (`setOverviewCanvas`, `computeOverview`); the view window and all pointer handling on it belong to the timeline.
+
+The two `spectrogram.js` files are still separate (seconds and a per-view bitmap on desktop, samples and a tile cache on web). They now share the plot geometry and neither draws a time axis; merging the renderers themselves is not done.
+
+### Commands and menus
+
+`shared/js/commands.js` is the single place where a command's name and shortcut are defined. On desktop the renderer sends the menus it wants to the main process (`set-app-menu`), which builds the native menu, adds the system items (app menu, text editing, window, developer tools) and sends the chosen command id back (`menu-command`). Only Cmd/Ctrl shortcuts are registered with the system; single-key shortcuts stay in the page so they never fire while typing in a text field. On the web the same list renders an in-app menu bar.
+
+Buttons are wired by the registry too: an element with `data-cmd="<id>"` runs that command, and the registry keeps its `disabled` and `aria-pressed` state (and its tooltip, with the shortcut) in step with the command's `enabled` / `checked` / `pressed` functions. `data-cmd-menu="<id> <id> …"` opens those commands as a small menu (the Export cell), and `data-show="enabled"` hides a control while its command is unavailable. State is re-read after every interaction and on a slow tick, so app code does not toggle buttons by hand.
+
+In the interface an annotation is called a **region** (the word Audacity and Reaper users know). The code, the command ids and the JSON file format still say `annotation`.
+
+Element ids are the same in both apps (`btn-export-selection`, `selection-start`, `fft-size`, …), so code and styles can move into `shared/` without translation.
 
 ## Desktop app modules
 
@@ -233,8 +296,9 @@ The spectrogram live renderer uses:
 
 ## Theming
 
-Both apps use CSS custom properties for dark/light themes:
-- `:root` -- dark theme (default)
-- `[data-theme="light"]` -- light theme
-- `--canvas-*` variables read by JavaScript for canvas drawing colors
+Both apps take their colours from `shared/css/tokens.css`:
+- `:root` -- light theme; `:root[data-theme="dark"]` -- dark theme
+- With no stored choice the theme follows the operating system (`shared/js/theme.js`); a small inline script in each `index.html` sets it before first paint
+- `--canvas-*` variables are read by JavaScript for canvas drawing colours; the spectrogram canvas is dark in both themes
+- Each app's `main.css` still uses its older colour names, mapped onto the tokens in a block at the top of the file
 - Theme preference saved to `localStorage`

@@ -9,6 +9,13 @@ import { AudioEngine } from './audio-engine.js';
 import { parseIXML, buildIXML, formDataToIXML, ixmlToFormData } from './ixml.js';
 import { parseFRM, serializeFRM } from './frm.js';
 import { LiveCapture } from './live-capture.js';
+import { CommandRegistry } from './commands.js';
+import { initTheme, setTheme, toggleTheme, getTheme, getThemeChoice, onThemeChange } from './theme.js';
+import { editableReadout } from './readout.js';
+import { Timeline } from './timeline.js';
+import { RegionList, nextRegionName } from './regions.js';
+import { buildZip, ZIP_MAX_BYTES } from './zip.js';
+import { initTagSuggestions, rememberTags } from './tag-suggest.js';
 
 class App {
   constructor() {
@@ -16,6 +23,7 @@ class App {
     this.audio = new AudioEngine();
     this.wavInfos = [];
     this.annotations = [];
+    this._tcOffsetHours = 0;   // Display > Clock offset: corrects the recorder's clock in display and exports
     this._vuRAF = null;
     this._settingsTimer = null;
     this._spectGain = 0;
@@ -33,7 +41,8 @@ class App {
     this._spectrumFreqMin = 20;
     this._spectrumFreqMax = null; // null = nyquist
     this._spectrumFullscreen = false;
-    this._sidebarWidth = 340;
+    this._sidebarWidth = 320;
+    this._loopEnabled = false; // Loop is a mode: while on, the selection repeats
     this._liveRecordingStartTime = null;
     this._livePeakDb = -100;
     this._liveRmsDb = -100;
@@ -44,7 +53,10 @@ class App {
 
     this._initUI();
     this._initDragDrop();
-    this._initKeyboard();
+    this._initCommands();
+    this._initTimeline();
+    this._initRegionList();
+    initTagSuggestions(document.getElementById('frm-tags'));
     this._initAudioCallbacks();
     this._applyVersion();
     this._initFullscreen();
@@ -72,116 +84,15 @@ class App {
     });
   }
 
+  /** Things that depend on file / live state and are not command buttons. */
   _updateUI() {
-    const hasFile = this.wavInfos && this.wavInfos.length > 0;
     const isLive = !!(this._liveCapture && this._liveCapture.isCapturing);
-    const isFrozen = !hasFile && !isLive && !!this.spectrogram?._lastBitmap;
-    const hasRecording = !!this._liveRecordingBlob;
-    const isMobile = window.innerWidth <= 768;
-
-    const vis = {
-      // File I/O group (Open + Export together)
-      'btn-open-file': !isLive,
-      'btn-export': hasFile && !isLive,
-      'btn-export-speed': hasFile && !isLive && this.audio && this.audio.playbackRate !== 1,
-      'btn-export-png': hasFile || isFrozen,
-
-      // Live group (Live + Rec + Save together)
-      'btn-live': true,
-      'btn-live-record': isLive,
-      'btn-live-save': hasRecording,
-
-      'btn-vu': true,
-      'btn-theme': !isMobile || !isLive,
-      'btn-shortcuts': !isMobile,
-
-      // File playback
-      'btn-play': hasFile,
-      'btn-stop': hasFile,
-      'select-speed': hasFile,
-
-      // Navigation (file only — frozen has no sample data to re-render)
-      'btn-zoom-in': hasFile,
-      'btn-zoom-out': hasFile,
-      'btn-fit': hasFile,
-      'btn-sel': hasFile,
-      'btn-trim': hasFile,
-      'btn-untrim': hasFile && this.spectrogram && this.spectrogram.trimStart !== null,
-      'btn-goto-mode': hasFile && !isMobile,
-      'input-goto': hasFile && !isMobile,
-      'btn-goto': hasFile && !isMobile,
-
-      // Sidebar
-      'btn-annotations': hasFile,
-      'btn-metadata': hasFile,
-      'btn-spectrum': hasFile || isLive,
-
-      // Live controls (window selector in toolbar)
-      'select-live-window': isLive,
-    };
-
-    for (const [id, show] of Object.entries(vis)) {
-      const el = document.getElementById(id);
-      if (el) el.style.display = show ? '' : 'none';
-    }
-
-    // Live controls container
-    const liveCtrl = document.getElementById('live-controls');
-    if (liveCtrl) liveCtrl.classList.toggle('active', isLive);
-
-    // Input device selector in bottom panel (visible during live)
-    const deviceGroup = document.getElementById('input-device-group');
-    if (deviceGroup) deviceGroup.style.display = isLive ? '' : 'none';
-
-    // Info strip: hide on mobile during active live
-    const infoStrip = document.getElementById('info-strip');
-    if (infoStrip) infoStrip.style.display = (isMobile && isLive) ? 'none' : '';
-
-    // Toolbar separators: show when file loaded (meaningful groups exist)
-    document.querySelectorAll('#toolbar .toolbar-sep').forEach(el => {
-      el.style.display = hasFile ? '' : 'none';
-    });
-    // Toolbar labels ("Play as:", "Go To:"): only show when file loaded,
-    // not in frozen mode — their associated controls require hasFile
-    document.querySelectorAll('#toolbar .toolbar-label').forEach(el => {
-      el.style.display = (hasFile && !isMobile) ? '' : 'none';
-    });
-
-    // Live button: keep ◉ icon always, toggle label and active class
-    const btnLive = document.getElementById('btn-live');
-    if (btnLive) {
-      const lbl = btnLive.querySelector('.btn-label');
-      if (lbl) lbl.textContent = isLive ? ' Stop Live' : ' Live';
-      btnLive.classList.toggle('btn-live-active', isLive);
-    }
-
-    // Recording button — single source of truth for icon, label, and animation
-    const recBtn = document.getElementById('btn-live-record');
-    if (recBtn) {
-      const isRec = !!(isLive && this._liveCapture && this._liveCapture.isRecording);
-      // Force class list to exact state (don't rely on toggle/remove)
-      if (isRec) {
-        if (!recBtn.classList.contains('recording')) recBtn.classList.add('recording');
-        recBtn.style.animation = '';
-      } else {
-        recBtn.classList.remove('recording');
-        recBtn.style.animation = 'none';
-      }
-      const icon = recBtn.querySelector('.btn-icon');
-      if (icon) icon.textContent = isRec ? '\u25A0' : '\u25CF';
-      const recLbl = recBtn.querySelector('.btn-label');
-      if (recLbl) recLbl.textContent = isRec ? ' Stop' : ' Rec';
-    }
-
-    // Play button — toggle between Play and Pause
-    const btnPlay = document.getElementById('btn-play');
-    if (btnPlay && hasFile) {
-      const playing = this.audio && this.audio.isPlaying;
-      const playIcon = btnPlay.querySelector('.btn-icon');
-      if (playIcon) playIcon.textContent = playing ? '\u23F8' : '\u25B6';
-      const playLbl = btnPlay.querySelector('.btn-label');
-      if (playLbl) playLbl.textContent = playing ? ' Pause' : ' Play';
-    }
+    document.getElementById('live-controls').style.display = isLive ? '' : 'none';
+    // The input list is only known once the browser has granted microphone access
+    document.getElementById('input-device-group').style.display = isLive ? '' : 'none';
+    document.getElementById('display-audio').hidden = !isLive; // nothing else in that section on the web
+    document.getElementById('output-samplerate').disabled = isLive || !(this.wavInfos && this.wavInfos.length > 0);
+    this.commands?.refresh();
   }
 
   _initFullscreen() {
@@ -211,7 +122,7 @@ class App {
 
   _initUI() {
     // Canvas
-    const canvas = document.getElementById('spectrogram-canvas');
+    const canvas = document.getElementById('spectrogram');
     this.spectrogram = new SpectrogramRenderer(canvas);
 
     // Waveform overview / minimap
@@ -226,10 +137,7 @@ class App {
       this._loadFiles(Array.from(e.target.files));
     });
 
-    // Open button in toolbar (for opening another file)
-    document.getElementById('btn-open-file').addEventListener('click', () => {
-      document.getElementById('file-input-toolbar').click();
-    });
+    // Buttons carrying data-cmd are wired by the command registry (see _initCommands)
     document.getElementById('file-input-toolbar').addEventListener('change', (e) => {
       if (e.target.files.length > 0) {
         this._loadFiles(Array.from(e.target.files));
@@ -237,37 +145,33 @@ class App {
       }
     });
 
-    document.getElementById('btn-play').addEventListener('click', () => this._togglePlay());
-    document.getElementById('btn-stop').addEventListener('click', () => this._stop());
-    document.getElementById('btn-zoom-in').addEventListener('click', () => this.spectrogram.zoomIn());
-    document.getElementById('btn-zoom-out').addEventListener('click', () => this.spectrogram.zoomOut());
-    document.getElementById('btn-fit').addEventListener('click', () => this.spectrogram.fitAll());
-    document.getElementById('btn-sel').addEventListener('click', () => this._zoomToSelection());
-    document.getElementById('btn-trim').addEventListener('click', () => this._trimSelection());
-    document.getElementById('btn-untrim').addEventListener('click', () => this._untrimSession());
-
-    // Go To
-    document.getElementById('btn-goto').addEventListener('click', () => this._goTo());
-    document.getElementById('input-goto').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') this._goTo();
+    // Position and Clock readouts: click (or press G) to type a time and jump there
+    this._posReadout = editableReadout(document.getElementById('current-time'), {
+      text: () => this._formatTime(this.audio.getCurrentTime()),
+      placeholder: 'M:SS',
+      canEdit: () => this._hasFile(),
+      commit: (value) => this._goToTime(value, 'position'),
     });
-    document.getElementById('btn-goto-mode').addEventListener('click', () => this._toggleGoToMode());
-    this._goToMode = 'position'; // or 'wallclock'
+    this._clockReadout = editableReadout(document.getElementById('wall-time'), {
+      placeholder: 'HH:MM:SS',
+      canEdit: () => this._hasFile() && this._hasWallClock(),
+      commit: (value) => this._goToTime(value, 'wall'),
+    });
 
     // Speed selector
-    document.getElementById('select-speed').addEventListener('change', async (e) => {
+    document.getElementById('output-samplerate').addEventListener('change', async (e) => {
       const sel = e.target;
       const rate = parseFloat(sel.value);
       sel.disabled = true;
       this._setStatus('Rebuilding audio for new speed...');
       await this.audio.setPlaybackRate(rate);
       sel.disabled = false;
-      this._setStatus('Ready');
+      this._setStatus(this.audio.sessionWarning ? `\u26A0 ${this.audio.sessionWarning}` : 'Ready');
       this._updateExportSpeedButton(rate);
     });
 
     // Selection controls
-    document.getElementById('select-time-base').addEventListener('change', (e) => {
+    document.getElementById('selection-time-base').addEventListener('change', (e) => {
       if (e.target.value === 'wall' && !this._hasWallClock()) {
         e.target.value = 'file';
         this._setStatus('No wall-clock timestamps in these files');
@@ -277,19 +181,31 @@ class App {
         this._updateSelectionUI(this.spectrogram.selectionStart, this.spectrogram.selectionEnd);
       }
     });
-    document.getElementById('input-sel-from').addEventListener('change', (e) => this._onSelectionInput());
-    document.getElementById('input-sel-to').addEventListener('change', (e) => this._onSelectionInput());
-    document.getElementById('select-duration-preset').addEventListener('change', (e) => this._onDurationPreset(e.target.value));
-    document.getElementById('btn-export').addEventListener('click', () => this._exportWav());
-    document.getElementById('btn-export-speed').addEventListener('click', () => this._exportWavAtSpeed());
-    document.getElementById('btn-export-png').addEventListener('click', () => this._exportSpectrogramPNG());
-    document.getElementById('btn-loop').addEventListener('click', () => this._toggleLoop());
+    document.getElementById('selection-start').addEventListener('change', (e) => this._onSelectionInput());
+    document.getElementById('selection-end').addEventListener('change', (e) => this._onSelectionInput());
+    document.getElementById('selection-duration-preset').addEventListener('change', (e) => {
+      this._setSelectionLength(parseFloat(e.target.value));
+      e.target.value = '';
+    });
+    const lengthInput = document.getElementById('selection-length');
+    lengthInput.addEventListener('change', () => {
+      const text = lengthInput.value.trim();
+      const seconds = text ? this._parseTime(text) : null;
+      if (text && seconds === null) this._setStatus('Invalid time format');
+      if (seconds === null || !this._setSelectionLength(seconds)) {
+        const sp = this.spectrogram;
+        lengthInput.value = sp && sp.selectionStart !== null
+          ? this._formatTime((sp.selectionEnd - sp.selectionStart) / this.wavInfos[0].sampleRate) : '';
+      }
+    });
+    for (const id of ['selection-start', 'selection-end', 'selection-length', 'audio-gain']) {
+      document.getElementById(id).addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter' || e.key === 'Escape') e.target.blur();
+      });
+    }
 
-    // Sidebar (annotations + metadata tabs)
-    document.getElementById('btn-annotations').addEventListener('click', () => this._toggleSidebar('annotations'));
-    document.getElementById('btn-metadata').addEventListener('click', () => this._toggleSidebar('metadata'));
-    document.getElementById('btn-spectrum').addEventListener('click', () => this._toggleSidebar('spectrum'));
-    document.getElementById('btn-close-sidebar').addEventListener('click', () => this._closeSidebar());
+    // Inspector (Regions / Metadata / Display / Analyzer)
     document.getElementById('btn-spectrum-save').addEventListener('click', () => this._saveSpectrumLine());
     document.getElementById('btn-spectrum-clear').addEventListener('click', () => this._clearSpectrumLines());
     document.getElementById('btn-spectrum-export').addEventListener('click', () => this._exportSpectrumPNG());
@@ -312,109 +228,82 @@ class App {
     document.getElementById('app-sidebar').querySelectorAll('.sidebar-tab').forEach(tab => {
       tab.addEventListener('click', () => { if (tab.dataset.tab) this._switchSidebarTab(tab.dataset.tab); });
     });
-    document.getElementById('btn-vu').addEventListener('click', () => this._toggleBigVU());
 
     // Metadata form
     this._setupMetadataForm();
 
-    // Dark mode toggle
-    const savedTheme = localStorage.getItem('theme');
-    if (savedTheme === 'dark') document.body.classList.add('dark');
-    const toggleTheme = () => {
-      document.body.classList.toggle('dark');
-      const isDark = document.body.classList.contains('dark');
-      localStorage.setItem('theme', isDark ? 'dark' : 'light');
-      const icon = isDark ? '&#x2600;' : '&#x263E;';
-      document.getElementById('btn-theme').innerHTML = icon;
-      document.getElementById('btn-theme-bottom').innerHTML = icon;
+    // Theme (shared module: data-theme on <html>, follows the system until chosen)
+    document.getElementById('tc-offset').addEventListener('change', (e) => this._setClockOffset(parseInt(e.target.value, 10) || 0));
+    const themeSelect = document.getElementById('theme-select');
+    const syncTheme = () => {
+      themeSelect.value = getThemeChoice();
+      if (this.spectrogram) this._debouncedRender?.();
     };
-    document.getElementById('btn-theme').addEventListener('click', toggleTheme);
-    document.getElementById('btn-theme-bottom').addEventListener('click', toggleTheme);
-    if (savedTheme === 'dark') {
-      document.getElementById('btn-theme').innerHTML = '&#x2600;';
-      document.getElementById('btn-theme-bottom').innerHTML = '&#x2600;';
-    }
+    onThemeChange(syncTheme);
+    initTheme();
+    syncTheme();
+    themeSelect.addEventListener('change', () => setTheme(themeSelect.value));
 
     // Shortcuts dialog
-    document.getElementById('btn-shortcuts').addEventListener('click', () => {
-      document.getElementById('shortcuts-dialog').showModal();
-    });
     document.getElementById('btn-close-shortcuts').addEventListener('click', () => {
       document.getElementById('shortcuts-dialog').close();
     });
 
-    // Collapsible bottom bar (mobile)
-    const bottomBar = document.getElementById('bottom-bar');
-    const bottomToggle = document.getElementById('btn-toggle-bottom');
-    if (bottomToggle) {
-      const savedCollapsed = localStorage.getItem('bottomBarCollapsed');
-      if (savedCollapsed === 'true' || (savedCollapsed === null && window.innerWidth <= 768)) {
-        bottomBar.classList.add('collapsed');
-        bottomToggle.innerHTML = '&#9650; Settings';
-      }
-      bottomToggle.addEventListener('click', () => {
-        bottomBar.classList.toggle('collapsed');
-        const collapsed = bottomBar.classList.contains('collapsed');
-        bottomToggle.innerHTML = collapsed ? '&#9650; Settings' : '&#9660; Settings';
-        localStorage.setItem('bottomBarCollapsed', collapsed);
-      });
-    }
-
+    // Gain and display controls
     // Bottom bar controls
-    document.getElementById('input-gain').addEventListener('input', (e) => {
-      const db = parseFloat(e.target.value);
+    document.getElementById('audio-gain').addEventListener('input', (e) => {
+      const db = Math.max(-60, Math.min(60, parseFloat(e.target.value) || 0));
       this.audio.setGain(db);
       this.spectrogram.gainDB = db;
-      document.getElementById('label-gain').textContent = `${db} dB`;
     });
 
-    document.getElementById('input-spec-gain').addEventListener('input', (e) => {
+    document.getElementById('spect-gain').addEventListener('input', (e) => {
       this._spectGain = parseFloat(e.target.value);
       this.spectrogram.dbMax = this._spectGain;
       this.spectrogram.dbMin = this._spectGain - this._spectRange;
-      document.getElementById('label-spec-gain').textContent = `${this._spectGain} dB`;
+      document.getElementById('spect-gain-value').textContent = `${this._spectGain} dB`;
       this._debouncedRender();
     });
 
-    document.getElementById('input-spec-range').addEventListener('input', (e) => {
+    document.getElementById('dynamic-range').addEventListener('input', (e) => {
       this._spectRange = parseFloat(e.target.value);
       this.spectrogram.dbMin = this._spectGain - this._spectRange;
-      document.getElementById('label-spec-range').textContent = `${this._spectRange} dB`;
+      document.getElementById('range-value').textContent = `${this._spectRange} dB`;
       this._debouncedRender();
     });
 
-    document.getElementById('select-fft').addEventListener('change', (e) => {
+    document.getElementById('fft-size').addEventListener('change', (e) => {
       this.spectrogram.fftSize = parseInt(e.target.value);
       this._renderSpectrogram();
     });
 
-    document.getElementById('select-fft-window').addEventListener('change', (e) => {
+    document.getElementById('fft-window').addEventListener('change', (e) => {
       this.spectrogram.windowType = e.target.value;
       this._renderSpectrogram();
     });
 
-    document.getElementById('select-colormap').addEventListener('change', (e) => {
+    document.getElementById('color-preset').addEventListener('change', (e) => {
       this.spectrogram.colormap = e.target.value;
       this._renderSpectrogram();
     });
 
-    document.getElementById('select-channel').addEventListener('change', (e) => {
+    document.getElementById('channel-select').addEventListener('change', (e) => {
       const val = e.target.value;
       this.spectrogram.channel = val;
       this._renderSpectrogram();
     });
 
-    document.getElementById('input-freq-min').addEventListener('change', (e) => {
+    document.getElementById('min-freq').addEventListener('change', (e) => {
       this.spectrogram.freqMin = parseFloat(e.target.value);
       this._renderSpectrogram();
     });
 
-    document.getElementById('input-freq-max').addEventListener('change', (e) => {
+    document.getElementById('max-freq').addEventListener('change', (e) => {
       this.spectrogram.freqMax = parseFloat(e.target.value);
       this._renderSpectrogram();
     });
 
-    document.getElementById('select-freq-preset').addEventListener('change', (e) => {
+    document.getElementById('freq-preset').addEventListener('change', (e) => {
       const val = e.target.value;
       const nyquist = this.wavInfos[0]?.sampleRate / 2 || 96000;
       const presets = {
@@ -428,17 +317,17 @@ class App {
       if (p) {
         this.spectrogram.freqMin = p[0];
         this.spectrogram.freqMax = Math.min(p[1], nyquist);
-        document.getElementById('input-freq-min').value = this.spectrogram.freqMin;
-        document.getElementById('input-freq-max').value = this.spectrogram.freqMax;
+        document.getElementById('min-freq').value = this.spectrogram.freqMin;
+        document.getElementById('max-freq').value = this.spectrogram.freqMax;
       }
       this._renderSpectrogram();
     });
 
-    document.getElementById('check-log').addEventListener('change', (e) => {
+    document.getElementById('log-freq').addEventListener('change', (e) => {
       this.spectrogram.logScale = e.target.checked;
       if (this.spectrogram.logScale && this.spectrogram.freqMin === 0) {
         this.spectrogram.freqMin = 10;
-        document.getElementById('input-freq-min').value = 10;
+        document.getElementById('min-freq').value = 10;
       }
       this._renderSpectrogram();
     });
@@ -460,29 +349,11 @@ class App {
       if (this.spectrogram.wallClockFn) {
         text += ` (${this.spectrogram.wallClockFn(timeSec)})`;
       }
-      document.getElementById('info-cursor').textContent = text;
+      document.getElementById('cursor-freq').textContent = text;
     };
 
-    // Live input — toolbar toggle and drop zone button
-    document.getElementById('btn-live').addEventListener('click', async () => {
-      if (this._liveBusy) return;
-      this._liveBusy = true;
-      try {
-        if (this._liveCapture && this._liveCapture.isCapturing) {
-          await this._stopLive();
-        } else {
-          await this._startLive();
-        }
-      } catch (e) {
-        console.error('Live toggle error:', e);
-        this._setStatus(`Error: ${e.message}`);
-      } finally {
-        this._liveBusy = false;
-      }
-    });
+    // Live input — the landing page button (the transport cells are command buttons)
     document.getElementById('btn-live-start').addEventListener('click', () => this._startLive());
-    document.getElementById('btn-live-record').addEventListener('click', () => this._toggleLiveRecord());
-    document.getElementById('btn-live-save').addEventListener('click', () => this._saveLiveRecording());
     document.getElementById('select-input-device').addEventListener('change', (e) => {
       if (this._liveCapture && this._liveCapture.isCapturing) {
         this._startLive(e.target.value);
@@ -495,13 +366,9 @@ class App {
     });
 
     // Annotations controls
-    document.getElementById('btn-add-annotation').addEventListener('click', () => this._addAnnotation());
-    document.getElementById('btn-export-annotations').addEventListener('click', () => this._exportAnnotations());
-    document.getElementById('btn-import-annotations').addEventListener('click', () => {
-      document.getElementById('annotations-import-input').click();
-    });
     document.getElementById('annotations-import-input').addEventListener('change', (e) => {
       this._importAnnotations(e.target.files[0]);
+      e.target.value = '';   // so the same file can be loaded again
     });
   }
 
@@ -533,80 +400,227 @@ class App {
     });
   }
 
-  _initKeyboard() {
-    document.addEventListener('keydown', (e) => {
-      // Don't capture when typing in inputs
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') {
-        if (e.key === 'Escape') e.target.blur();
-        return;
+  async _toggleLive() {
+    if (this._liveBusy) return;
+    this._liveBusy = true;
+    try {
+      if (this._liveCapture && this._liveCapture.isCapturing) {
+        await this._stopLive();
+      } else {
+        await this._startLive();
       }
+    } catch (e) {
+      console.error('Live toggle error:', e);
+      this._setStatus(`Error: ${e.message}`);
+    } finally {
+      this._liveBusy = false;
+    }
+  }
 
-      switch (e.key) {
-        case ' ':
-          e.preventDefault();
-          this._togglePlay();
-          break;
-        case 'ArrowLeft':
-          e.preventDefault();
-          this.audio.seekRelative(e.shiftKey ? -10 : -1);
-          this.spectrogram.updatePlaybackCursor(this.audio.getCurrentTime());
-          this._updateInfoStrip();
-          break;
-        case 'ArrowRight':
-          e.preventDefault();
-          this.audio.seekRelative(e.shiftKey ? 10 : 1);
-          this.spectrogram.updatePlaybackCursor(this.audio.getCurrentTime());
-          this._updateInfoStrip();
-          break;
-        case 'ArrowUp':
-          e.preventDefault();
-          this._adjustSpecGain(5);
-          break;
-        case 'ArrowDown':
-          e.preventDefault();
-          this._adjustSpecGain(-5);
-          break;
-        case '+': case '=':
-          this.spectrogram.zoomIn();
-          break;
-        case '-':
-          this.spectrogram.zoomOut();
-          break;
-        case 'f': case 'F':
-          this.spectrogram.fitAll();
-          break;
-        case 's': case 'S':
-          this._zoomToSelection();
-          break;
-        case 't': case 'T':
-          this._trimSelection();
-          break;
-        case 'u': case 'U':
-          this._untrimSession();
-          break;
-        case 'g': case 'G':
-          e.preventDefault();
-          document.getElementById('input-goto').focus();
-          break;
-        case 'Home':
-          e.preventDefault();
-          this.audio.seek(0);
-          this.spectrogram.updatePlaybackCursor(0);
-          this._updateInfoStrip();
-          break;
-        case 'End':
-          e.preventDefault();
-          const dur = this.audio.getDuration();
-          this.audio.seek(dur);
-          this.spectrogram.updatePlaybackCursor(dur);
-          this._updateInfoStrip();
-          break;
-        case 'Escape':
-          this.spectrogram.clearSelection();
-          this._updateSelectionUI(null, null);
-          break;
-      }
+  /**
+   * Commands: one list (js/commands.js, shared with the desktop app) feeds the
+   * menu bar, the keyboard, the shortcuts dialog and every button with a data-cmd
+   * attribute. This only supplies the behaviour and the state.
+   */
+  _initCommands() {
+    const hasFile = () => !!(this.wavInfos && this.wavInfos.length > 0 && this.spectrogram);
+    const isLive = () => !!(this._liveCapture && this._liveCapture.isCapturing);
+    const isFrozen = () => !hasFile() && !isLive() && !!this.spectrogram?._lastBitmap;
+    const hasSel = () => hasFile() && this.spectrogram.selectionStart !== null;
+    const sidebar = document.getElementById('app-sidebar');
+    const inspectorOpen = () => sidebar.classList.contains('open');
+    const sidebarShows = (tab) => inspectorOpen() && sidebar.querySelector('.sidebar-tab.active')?.dataset.tab === tab;
+    const playable = () => hasFile() && !isLive();
+    const seekBy = (delta) => {
+      this.audio.seekRelative(delta);
+      this.spectrogram.updatePlaybackCursor(this.audio.getCurrentTime());
+      this._updateInfoStrip();
+    };
+    const seekTo = (t) => {
+      this.audio.seek(t);
+      this.spectrogram.updatePlaybackCursor(t);
+      this._updateInfoStrip();
+    };
+
+    const c = this.commands = new CommandRegistry();
+    c.bindAll({
+      'file.openFiles':      { run: () => document.getElementById('file-input-toolbar').click(), enabled: () => !isLive() },
+      'file.exportWav':      { run: () => this._exportWav(), enabled: playable },
+      'file.exportWavSpeed': { run: () => this._exportWavAtSpeed(), enabled: () => hasFile() && !isLive() && this.audio.playbackRate !== 1 },
+      'file.exportImage':    { run: () => this._exportSpectrogramPNG(), enabled: () => hasFile() || isFrozen() },
+      'file.liveInput':      { run: () => this._toggleLive(), checked: isLive },
+      'file.record':         { run: () => this._toggleLiveRecord(), enabled: isLive, checked: () => !!this._liveCapture?.isRecording },
+      'file.saveRecording':  { run: () => this._saveLiveRecording(), enabled: () => !!this._liveRecordingBlob },
+
+      'edit.clearSelection': { run: () => { this.spectrogram.clearSelection(); this._updateSelectionUI(null, null); }, enabled: () => !!this.spectrogram },
+      // Type a time: the clock readout if the files carry timecode, else the position
+      'edit.goTo':           { run: () => (this._hasWallClock() ? this._clockReadout : this._posReadout).edit(), enabled: playable },
+
+      'view.zoomIn':         { run: () => this.spectrogram.zoomIn(), enabled: hasFile },
+      'view.zoomOut':        { run: () => this.spectrogram.zoomOut(), enabled: hasFile },
+      'view.zoomFit':        { run: () => this.spectrogram.fitAll(), enabled: hasFile },
+      'view.zoomSelection':  { run: () => this._zoomToSelection(), enabled: hasSel },
+      'view.focusSelection': { run: () => this._trimSelection(), enabled: hasSel },
+      'view.showAll':        { run: () => this._untrimSession(), enabled: () => hasFile() && this.spectrogram.trimStart !== null },
+      'view.brighter':       { run: () => this._adjustSpecGain(5), enabled: () => !!this.spectrogram },
+      'view.darker':         { run: () => this._adjustSpecGain(-5), enabled: () => !!this.spectrogram },
+      'view.inspector':      { run: () => this._toggleInspector(), checked: inspectorOpen },
+      'view.annotations':    { run: () => this._toggleSidebar('annotations'), checked: () => sidebarShows('annotations') },
+      'view.metadata':       { run: () => this._toggleSidebar('metadata'), enabled: hasFile, checked: () => sidebarShows('metadata') },
+      'view.display':        { run: () => this._toggleSidebar('display'), checked: () => sidebarShows('display') },
+      'view.spectrum':       { run: () => this._toggleSidebar('spectrum'), checked: () => sidebarShows('spectrum') },
+      'view.meter':          { run: () => this._toggleBigVU(), checked: () => this._bigVUVisible },
+      'view.darkTheme':      { run: () => toggleTheme(), checked: () => getTheme() === 'dark' },
+
+      'transport.playPause': { run: () => this._togglePlay(), enabled: playable, pressed: () => playable() && this.audio.isPlaying },
+      'transport.stop':      { run: () => this._stop(), enabled: playable },
+      'transport.start':     { run: () => seekTo(0), enabled: hasFile },
+      'transport.end':       { run: () => seekTo(this.audio.getDuration()), enabled: hasFile },
+      'transport.back1':     { run: () => seekBy(-1), enabled: hasFile },
+      'transport.forward1':  { run: () => seekBy(1), enabled: hasFile },
+      'transport.back10':    { run: () => seekBy(-10), enabled: hasFile },
+      'transport.forward10': { run: () => seekBy(10), enabled: hasFile },
+      'transport.loop':      { run: () => this._toggleLoop(), checked: () => this._loopEnabled },
+
+      'annotations.add':       { run: () => this._addRegion(), enabled: hasSel },
+      'annotations.exportAll': { run: () => this._exportAllRegionsZip(), enabled: () => hasFile() && this.annotations.length > 0 },
+      'annotations.save':    { run: () => this._exportAnnotations(), enabled: () => hasFile() && this.annotations.length > 0 },
+      'annotations.load':    { run: () => document.getElementById('annotations-import-input').click(), enabled: hasFile },
+
+      'help.shortcuts':      { run: () => this._showShortcuts() },
+      'help.help':           { run: () => window.open('help.html', '_blank', 'noopener') },
     });
+
+    c.mountMenubar(document.getElementById('menubar'));
+    c.attachKeyboard();
+    c.attachButtons(document.getElementById('main-ui'));
+    // Buttons show enabled / pressed state. The registry re-reads it after
+    // every interaction and on a slow tick, and only touches what changed.
+    c.autoRefresh();
+  }
+
+  /**
+   * Ruler, Files and Regions lanes, and the navigator (js/timeline.js, shared
+   * with the desktop app). The web app counts in samples; the timeline is
+   * given seconds through this adapter.
+   */
+  _initTimeline() {
+    const isLive = () => !!(this._liveCapture && this._liveCapture.isCapturing);
+    const rate = () => this.wavInfos[0].sampleRate;
+    let filesFor = null, filesOffset = 0, files = [];
+    this.timeline = new Timeline({
+      view: () => {
+        if (isLive()) return { start: 0, end: 1, total: 1 };
+        if (!this._hasFile()) return null;
+        const sp = this.spectrogram, sr = rate();
+        return {
+          start: sp.viewStart / sr, end: sp.viewEnd / sr, total: sp.totalSamples / sr,
+          min: (sp.trimStart ?? 0) / sr, max: (sp.trimEnd ?? sp.totalSamples) / sr,
+        };
+      },
+      setView: (start, end) => this.spectrogram.setView(start * rate(), end * rate()),
+      playhead: () => (this._hasFile() ? this.audio.getCurrentTime() : null),
+      seek: (t) => {
+        this.audio.seek(t);
+        this.spectrogram.updatePlaybackCursor(this.audio.getCurrentTime());
+        this._updateInfoStrip();
+      },
+      selection: () => {
+        const sp = this.spectrogram;
+        return sp.selectionStart !== null && sp.selectionEnd !== null
+          ? { start: sp.selectionStart / rate(), end: sp.selectionEnd / rate() } : null;
+      },
+      files: () => {
+        const list = this.spectrogram.files || [];
+        if (filesFor !== list || filesOffset !== this._tcOffsetHours) {
+          filesFor = list;
+          filesOffset = this._tcOffsetHours;
+          files = list.map(f => ({
+            name: f.fileName,
+            start: f._timelineOffset / f.sampleRate,
+            end: f._timelineOffset / f.sampleRate + f.duration,
+            clock: f._wallClockStart === null || f._wallClockStart === undefined
+              ? null : f._wallClockStart + (f._dayOffset || 0) * 86400 + this._tcOffsetHours * 3600,
+          }));
+        }
+        return files;
+      },
+      regions: () => this.annotations.map(a => ({ label: a.note, start: a.sessionStart / rate(), end: a.sessionEnd / rate() })),
+      showFile: (i) => {
+        const f = this.spectrogram.files[i];
+        this.spectrogram.setView(f._timelineOffset, f._timelineOffset + f.duration * f.sampleRate);
+      },
+      showRegion: (i) => this._showRegion(i),
+      live: () => (isLive() ? this.spectrogram._liveViewSeconds || 10 : 0),
+    }, {
+      ruler: document.getElementById('tl-ruler'),
+      rulerGutter: document.getElementById('tl-ruler-gut'),
+      files: document.getElementById('tl-files'),
+      regions: document.getElementById('tl-regions'),
+      navTrack: document.getElementById('nav-track'),
+      navWindow: document.getElementById('nav-win'),
+    });
+  }
+
+  /** Bring a region into view, select it and put the playhead at its start. */
+  _showRegion(index) {
+    const ann = this.annotations[index];
+    if (!ann || !this._hasFile()) return;
+    const sp = this.spectrogram;
+    const padding = Math.max(2 * this.wavInfos[0].sampleRate, (ann.sessionEnd - ann.sessionStart) * 0.2);
+    sp.selectionStart = ann.sessionStart;
+    sp.selectionEnd = ann.sessionEnd;
+    sp.setView(ann.sessionStart - padding, ann.sessionEnd + padding);
+    this._updateSelectionUI(ann.sessionStart, ann.sessionEnd);
+    const t = ann.sessionStart / this.wavInfos[0].sampleRate;
+    this.audio.seek(t);
+    sp.updatePlaybackCursor(this.audio.getCurrentTime());
+    this._updateInfoStrip();
+  }
+
+  /** Display > Clock offset: shift every clock time by whole hours (display and exports). */
+  _setClockOffset(hours) {
+    this._tcOffsetHours = hours;
+    // Region clock times follow the corrected clock
+    for (const ann of this.annotations) {
+      const wall = this._regionWallClock(ann.sessionStart, ann.sessionEnd);
+      ann.wallClockStartISO = wall.start;
+      ann.wallClockEndISO = wall.end;
+    }
+    this._renderAnnotationsList();
+    this._lastInfoText = this._lastWallText = '';
+    this._updateInfoStrip();
+    const sp = this.spectrogram;
+    if (this._hasFile()) {
+      this._updateSelectionUI(sp.selectionStart, sp.selectionEnd);
+      sp.render();
+    }
+    this._setStatus(hours === 0
+      ? 'Clock offset cleared'
+      : `Clock offset: ${hours > 0 ? '+' : ''}${hours} h (applied to the display and to exports)`);
+  }
+
+  _hasFile() {
+    return !!(this.wavInfos && this.wavInfos.length > 0 && this.spectrogram);
+  }
+
+  /** Show or hide the inspector on whichever tab it was last on. */
+  _toggleInspector() {
+    const sidebar = document.getElementById('app-sidebar');
+    this._toggleSidebar(sidebar.querySelector('.sidebar-tab.active')?.dataset.tab || 'annotations');
+  }
+
+  _showShortcuts() {
+    const dialog = document.getElementById('shortcuts-dialog');
+    this.commands.fillShortcutsTable(document.getElementById('shortcuts-table'), [
+      ['Mouse', [
+        ['Select a time range', 'Drag'],
+        ['Pan the view', 'Right-drag'],
+        ['Move the playhead', 'Click'],
+        ['Zoom in / out', 'Scroll wheel'],
+      ]],
+    ]);
+    if (!dialog.open) dialog.showModal();
   }
 
   _initAudioCallbacks() {
@@ -645,7 +659,7 @@ class App {
 
       // Hide drop zone, show main UI early so canvas gets dimensions
       document.getElementById('drop-zone').style.display = 'none';
-      document.getElementById('main-ui').style.display = 'flex';
+      document.getElementById('main-ui').style.display = 'grid';
 
       // Wait for browser to complete layout before measuring canvas
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -657,7 +671,7 @@ class App {
 
       // Auto-switch to Hann for file analysis (best frequency resolution)
       this.spectrogram.windowType = 'hann';
-      document.getElementById('select-fft-window').value = 'hann';
+      document.getElementById('fft-window').value = 'hann';
 
       // Wait for spectrogram to fully render before allowing playback
       this._showComputing(true);
@@ -665,6 +679,9 @@ class App {
       // setFiles reorders chronologically into its own array — adopt that order
       // so wavInfos[0] is the session's first file, not the picker's.
       this.wavInfos = this.spectrogram.files;
+      // Regions belong to the session they were made in
+      this.annotations = [];
+      this._regionsChanged();
       this._showComputing(false);
 
       // Compute waveform overview in background
@@ -677,9 +694,9 @@ class App {
       };
       this.spectrogram.computeOverview();
 
-      // Load first file for audio
+      // Load the whole session for audio, in timeline order
       this._setStatus('Preparing audio...');
-      await this.audio.loadFile(wavInfos[0]);
+      await this.audio.loadFile(this.wavInfos);
 
       // Update UI — reset speed to native
       this._populateSpeedSelector();
@@ -689,9 +706,13 @@ class App {
       this._updateFileInfo();
       this._updateFreqInputs();
       this._updateWallClockFn();
+      this._lastInfoText = this._lastWallText = '';
+      this._updateInfoStrip();
+      this._updateSelectionUI(null, null);
       this._updateUI();
 
       this._reportSessionIntegrity(files.length);
+      if (this.audio.sessionWarning) this._setStatus(`\u26A0 ${this.audio.sessionWarning}`);
       this._showCanvasHint();
     } catch (err) {
       this._setStatus(`Error: ${err.message}`);
@@ -722,7 +743,7 @@ class App {
     }
 
     // Wall-clock range entry only makes sense with timestamps present
-    const baseSel = document.getElementById('select-time-base');
+    const baseSel = document.getElementById('selection-time-base');
     if (baseSel) {
       const wallAvailable = this._hasWallClock();
       baseSel.querySelector('option[value="wall"]').disabled = !wallAvailable;
@@ -735,7 +756,7 @@ class App {
   }
 
   _populateSpeedSelector() {
-    const sel = document.getElementById('select-speed');
+    const sel = document.getElementById('output-samplerate');
     sel.innerHTML = '';
     const options = this.audio.getSpeedOptions();
     for (const opt of options) {
@@ -748,8 +769,8 @@ class App {
   }
 
   _populateChannelSelector() {
-    const sel = document.getElementById('select-channel');
-    const group = document.getElementById('channel-group');
+    const sel = document.getElementById('channel-select');
+    const group = document.getElementById('channel-control');
     const info = this.wavInfos[0];
     sel.innerHTML = '';
 
@@ -786,16 +807,17 @@ class App {
     const bits = info.format === 'pcm_float' ? '32f' : `${info.bitsPerSample}`;
     const ch = info.channels === 1 ? 'mono' : info.channels === 2 ? 'stereo' : `${info.channels}ch`;
 
-    document.getElementById('info-file').textContent =
-      `${info.fileName} | ${sr} ${bits}bit ${ch}`;
+    const count = this.wavInfos.length;
+    document.getElementById('file-info').textContent =
+      `${count > 1 ? `${count} files` : info.fileName} | ${sr} ${bits}bit ${ch}`;
+    document.getElementById('file-info').title = this.wavInfos.map(w => w.fileName).join('\n');
 
-    document.getElementById('info-duration').textContent =
-      `DUR ${this._formatTime(this.spectrogram.totalDuration)}`;
+    document.getElementById('duration').textContent = this._formatTime(this.spectrogram.totalDuration);
   }
 
   _updateFreqInputs() {
-    document.getElementById('input-freq-min').value = this.spectrogram.freqMin;
-    document.getElementById('input-freq-max').value = Math.round(this.spectrogram.freqMax);
+    document.getElementById('min-freq').value = this.spectrogram.freqMin;
+    document.getElementById('max-freq').value = Math.round(this.spectrogram.freqMax);
   }
 
   // --- Playback ---
@@ -833,45 +855,38 @@ class App {
 
   _updateInfoStrip() {
     if (!this._infoPositionEl) {
-      this._infoPositionEl = document.getElementById('info-position');
-      this._infoWallclockEl = document.getElementById('info-wallclock');
+      this._infoPositionEl = document.getElementById('current-time');
+      this._infoWallclockEl = document.getElementById('wall-time');
     }
 
     const time = this.audio.getCurrentTime();
-    const posText = `POS ${this._formatTime(time)}`;
+    const posText = this._formatTime(time);
     // Only touch DOM if text actually changed (avoids triggering Safari layout)
     if (posText !== this._lastInfoText) {
       this._infoPositionEl.textContent = posText;
       this._lastInfoText = posText;
     }
 
-    // Wall clock from BWF
+    // Time of day from the BWF timecode; the cell stays, empty, without one
     const info = this.wavInfos[0];
-    if (info?.bext) {
-      const wallText = `WALL ${this._getWallClock(time)}`;
-      if (wallText !== this._lastWallText) {
-        this._infoWallclockEl.textContent = wallText;
-        this._lastWallText = wallText;
-      }
+    const wallText = info?.bext ? this._getWallClock(time).slice(0, 8) : '--:--:--';
+    if (wallText !== this._lastWallText) {
+      this._infoWallclockEl.textContent = wallText;
+      this._lastWallText = wallText;
     }
   }
 
   _getWallClock(positionSec) {
     const info = this.wavInfos[0];
     if (!info?.bext) return '';
-
-    const startSamples = info.bext.timeReference;
-    const startSec = startSamples / info.sampleRate;
-    const totalSec = startSec + positionSec;
-
-    const h = Math.floor(totalSec / 3600);
-    const m = Math.floor((totalSec % 3600) / 60);
-    const s = totalSec % 60;
-    const cs = Math.round(s * 100);
-    const sWhole = Math.floor(cs / 100);
-    const sFrac = cs % 100;
-
-    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(sWhole).padStart(2, '0')}.${String(sFrac).padStart(2, '0')}`;
+    // Read the clock where the playhead is: any file of the session, gaps included
+    const wall = this._wallClockAtSample(Math.round(positionSec * info.sampleRate));
+    const totalSec = wall === null
+      ? info.bext.timeReference / info.sampleRate + positionSec + this._tcOffsetHours * 3600
+      : wall;
+    const cs = Math.round((((totalSec % 86400) + 86400) % 86400) * 100) % 8640000;
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(Math.floor(cs / 360000))}:${pad(Math.floor(cs / 6000) % 60)}:${pad(Math.floor(cs / 100) % 60)}.${pad(cs % 100)}`;
   }
 
   /**
@@ -887,7 +902,7 @@ class App {
       this.spectrogram.wallClockFn = (positionSec) => {
         const wall = this._wallClockAtSample(Math.round(positionSec * info.sampleRate));
         const totalSec = wall === null
-          ? info.bext.timeReference / info.sampleRate + positionSec
+          ? info.bext.timeReference / info.sampleRate + positionSec + this._tcOffsetHours * 3600
           : wall;
         const t = ((totalSec % 86400) + 86400) % 86400;
         return `${String(Math.floor(t / 3600)).padStart(2, '0')}:` +
@@ -906,32 +921,61 @@ class App {
   // --- Selection ---
 
   _updateSelectionUI(startSample, endSample) {
-    const selControls = document.getElementById('selection-controls');
+    const startEl = document.getElementById('selection-start');
+    const endEl = document.getElementById('selection-end');
+    const lengthEl = document.getElementById('selection-length');
     if (startSample === null) {
-      selControls.style.display = 'none';
-      this.audio.clearLoop();
+      startEl.value = endEl.value = lengthEl.value = '';
+      this._syncLoop();
+      this.commands?.refresh();
       return;
     }
 
-    selControls.style.display = 'flex';
     const sr = this.wavInfos[0].sampleRate;
     const fromSec = startSample / sr;
     const toSec = endSample / sr;
 
     if (this._selectionTimeBase() === 'wall') {
-      document.getElementById('input-sel-from').value = this._formatWallPrecise(startSample);
-      document.getElementById('input-sel-to').value = this._formatWallPrecise(endSample);
+      startEl.value = this._formatWallPrecise(startSample);
+      endEl.value = this._formatWallPrecise(endSample);
     } else {
-      document.getElementById('input-sel-from').value = this._formatTime(fromSec);
-      document.getElementById('input-sel-to').value = this._formatTime(toSec);
+      startEl.value = this._formatTime(fromSec);
+      endEl.value = this._formatTime(toSec);
     }
-    document.getElementById('label-sel-duration').textContent =
-      `(${this._formatTime(toSec - fromSec)})`;
+    lengthEl.value = this._formatTime(toSec - fromSec);
+    this._syncLoop();
+    this.commands?.refresh();
+  }
+
+  /** Keep the audio loop in step with Loop mode and the current selection. */
+  _syncLoop() {
+    const sp = this.spectrogram;
+    if (this._loopEnabled && sp && sp.selectionStart !== null && this.wavInfos.length > 0) {
+      const sr = this.wavInfos[0].sampleRate;
+      this.audio.setLoop(sp.selectionStart / sr, sp.selectionEnd / sr);
+    } else {
+      this.audio.clearLoop();
+    }
+  }
+
+  /** Set the selection length in seconds, from its start (or the playhead if there is none). */
+  _setSelectionLength(seconds) {
+    if (!this._hasFile() || !(seconds > 0)) return false;
+    const sp = this.spectrogram;
+    const sr = this.wavInfos[0].sampleRate;
+    const from = sp.selectionStart !== null ? sp.selectionStart : Math.floor(this.audio.getCurrentTime() * sr);
+    const to = Math.min(from + Math.floor(seconds * sr), sp.totalSamples);
+    if (to <= from) return false;
+    sp.selectionStart = from;
+    sp.selectionEnd = to;
+    sp.render();
+    this._updateSelectionUI(from, to);
+    return true;
   }
 
   _onSelectionInput() {
-    const fromStr = document.getElementById('input-sel-from').value;
-    const toStr = document.getElementById('input-sel-to').value;
+    const fromStr = document.getElementById('selection-start').value;
+    const toStr = document.getElementById('selection-end').value;
     if (!fromStr.trim() || !toStr.trim()) return;
 
     const sr = this.wavInfos[0].sampleRate;
@@ -959,8 +1003,7 @@ class App {
     this.spectrogram.selectionStart = fromSample;
     this.spectrogram.selectionEnd = toSample;
     this.spectrogram.render();
-    document.getElementById('label-sel-duration').textContent =
-      `(${this._formatTime((toSample - fromSample) / sr)})`;
+    this._updateSelectionUI(fromSample, toSample);
 
     const gapSec = this._gapSecondsWithin(fromSample, toSample);
     this._setStatus(gapSec > 0.5
@@ -969,35 +1012,10 @@ class App {
       : `Range set — ${this._formatTime((toSample - fromSample) / sr)}`);
   }
 
-  _onDurationPreset(val) {
-    if (!val || this.spectrogram.selectionStart === null) return;
-    const seconds = parseFloat(val);
-    const sr = this.wavInfos[0].sampleRate;
-    const fromSample = this.spectrogram.selectionStart;
-    const toSample = Math.min(fromSample + Math.floor(seconds * sr), this.spectrogram.totalSamples);
-    this.spectrogram.selectionEnd = toSample;
-
-    const fromSec = fromSample / sr;
-    const toSec = toSample / sr;
-    document.getElementById('input-sel-to').value = this._formatTime(toSec);
-    document.getElementById('label-sel-duration').textContent =
-      `(${this._formatTime(toSec - fromSec)})`;
-    this.spectrogram.render();
-  }
-
   _toggleLoop() {
-    const btn = document.getElementById('btn-loop');
-    if (this.audio.loopStart !== null) {
-      this.audio.clearLoop();
-      btn.classList.remove('active');
-    } else if (this.spectrogram.selectionStart !== null) {
-      const sr = this.wavInfos[0].sampleRate;
-      this.audio.setLoop(
-        this.spectrogram.selectionStart / sr,
-        this.spectrogram.selectionEnd / sr
-      );
-      btn.classList.add('active');
-    }
+    this._loopEnabled = !this._loopEnabled;
+    this._syncLoop();
+    this._setStatus(this._loopEnabled ? 'Loop on: the selection repeats' : 'Loop off');
   }
 
   // --- Zoom to Selection / Trim ---
@@ -1028,7 +1046,7 @@ class App {
 
     const sr = this.wavInfos[0].sampleRate;
     const dur = (end - start) / sr;
-    this._setStatus(`Trimmed to ${this._formatTime(dur)} — press U or click Untrim to restore`);
+    this._setStatus(`Trimmed to ${this._formatTime(dur)} — press U or click Show all to restore`);
   }
 
   _untrimSession() {
@@ -1041,8 +1059,7 @@ class App {
   }
 
   _updateTrimUI() {
-    const trimmed = this.spectrogram && this.spectrogram.trimStart !== null;
-    document.getElementById('btn-untrim').style.display = trimmed ? '' : 'none';
+    this.commands?.refresh();
   }
 
   // --- Export ---
@@ -1080,7 +1097,7 @@ class App {
       if (sample >= f._timelineOffset) {
         if (f._wallClockStart === null || f._wallClockStart === undefined) return null;
         return f._wallClockStart + (sample - f._timelineOffset) / f.sampleRate +
-               (f._dayOffset || 0) * 86400;
+               (f._dayOffset || 0) * 86400 + this._tcOffsetHours * 3600;
       }
     }
     return null;
@@ -1092,7 +1109,7 @@ class App {
   }
 
   _selectionTimeBase() {
-    const sel = document.getElementById('select-time-base');
+    const sel = document.getElementById('selection-time-base');
     return sel && sel.value === 'wall' && this._hasWallClock() ? 'wall' : 'file';
   }
 
@@ -1123,6 +1140,8 @@ class App {
       wall = parseInt(parts[0], 10) * 3600 + parseInt(parts[1], 10) * 60;
     }
     if (wall === null || isNaN(wall)) return null;
+    // A typed time is on the corrected clock; the files keep the recorder's.
+    wall = (((wall - this._tcOffsetHours * 3600) % 86400) + 86400) % 86400;
 
     // Roll the time of day onto the session's continuous clock, so a session
     // running past midnight resolves to the right day.
@@ -1181,7 +1200,7 @@ class App {
     // Wall clock at this point on the timeline, not file 0's start plus an
     // offset — the range may begin in any of the session's files.
     const startTotalSec = this._wallClockAtSample(startSample) ??
-                          (info.bext.timeReference / info.sampleRate);
+                          (info.bext.timeReference / info.sampleRate + this._tcOffsetHours * 3600);
     const daySeconds = ((startTotalSec % 86400) + 86400) % 86400;
     return {
       description: info.bext.description,
@@ -1194,6 +1213,7 @@ class App {
   }
 
   _formatHMS(totalSec) {
+    totalSec = ((totalSec % 86400) + 86400) % 86400;   // a time of day, also for a negative clock offset
     const h = Math.floor(totalSec / 3600) % 24;
     const m = Math.floor((totalSec % 3600) / 60);
     const s = Math.floor(totalSec % 60);
@@ -1227,15 +1247,8 @@ class App {
     await this._exportRange(startSample, endSample, this.wavInfos[0].sampleRate, '');
   }
 
-  _updateExportSpeedButton(rate) {
-    const btn = document.getElementById('btn-export-speed');
-    if (rate === 1) {
-      btn.style.display = 'none';
-    } else {
-      btn.style.display = '';
-      const label = btn.querySelector('.btn-label-speed');
-      if (label) label.textContent = ` ${rate}x`;
-    }
+  _updateExportSpeedButton() {
+    this.commands?.refresh();
   }
 
   async _exportWavAtSpeed() {
@@ -1332,7 +1345,7 @@ class App {
     ctx.fillStyle = '#999';
     ctx.strokeStyle = '#555';
     ctx.lineWidth = 1;
-    ctx.font = '10px monospace';
+    ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
 
@@ -1346,21 +1359,21 @@ class App {
       // Wall clock row
       if (hasWallClock) {
         ctx.fillStyle = '#7a9ec2';
-        ctx.font = '9px monospace';
+        ctx.font = '9px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
         ctx.fillText(sg.wallClockFn(t), x, marginT + plotH + 22);
         ctx.fillStyle = '#999';
-        ctx.font = '10px monospace';
+        ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
       }
     }
     // Time axis label
     const timeLabelY = hasWallClock ? marginT + plotH + 40 : marginT + plotH + 28;
     ctx.fillStyle = 'rgba(255,255,255,0.5)';
-    ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.fillText(hasWallClock ? 'Time / Wall Clock' : 'Time', marginL + plotW / 2, timeLabelY);
 
     // Frequency axis
     ctx.fillStyle = '#999';
-    ctx.font = '10px monospace';
+    ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
 
@@ -1387,7 +1400,7 @@ class App {
     // Frequency axis label (rotated)
     ctx.save();
     ctx.fillStyle = 'rgba(255,255,255,0.5)';
-    ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.translate(12, marginT + plotH / 2);
     ctx.rotate(-Math.PI / 2);
     ctx.textAlign = 'center';
@@ -1415,7 +1428,7 @@ class App {
       textOffsetX = logoPad + logoSize + 6;
     }
     ctx.fillStyle = 'rgba(255,255,255,0.35)';
-    ctx.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = '11px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.fillText('Sound Explorer', textOffsetX, by + brandH / 2);
@@ -1464,37 +1477,28 @@ class App {
 
   // --- Go To ---
 
-  _toggleGoToMode() {
-    const btn = document.getElementById('btn-goto-mode');
-    if (this._goToMode === 'position') {
-      this._goToMode = 'wallclock';
-      btn.textContent = 'Wall Clock';
+  /** Jump to a typed time: a position in the session, or a time of day. */
+  _goToTime(value, mode) {
+    if (!this._hasFile()) return;
+    let timeSec;
+    if (mode === 'wall') {
+      const sample = this._wallInputToSample(value);
+      timeSec = sample === null ? null : sample / this.wavInfos[0].sampleRate;
     } else {
-      this._goToMode = 'position';
-      btn.textContent = 'Position';
+      timeSec = this._parseTime(value);
     }
-  }
-
-  _goTo() {
-    const input = document.getElementById('input-goto').value.trim();
-    if (!input) return;
-
-    let timeSec = this._parseTime(input);
-    if (timeSec === null) return;
-
-    if (this._goToMode === 'wallclock' && this.wavInfos[0]?.bext) {
-      // Convert wall clock to position
-      const startSec = this.wavInfos[0].bext.timeReference / this.wavInfos[0].sampleRate;
-      timeSec = timeSec - startSec;
+    if (timeSec === null || isNaN(timeSec)) {
+      this._setStatus(mode === 'wall' ? 'Type a time of day as HH:MM:SS' : 'Type a position as M:SS or seconds');
+      return;
     }
-
+    timeSec = Math.max(0, Math.min(timeSec, this.audio.getDuration()));
     this.audio.seek(timeSec);
     this.spectrogram.scrollToTime(timeSec);
     this.spectrogram.updatePlaybackCursor(timeSec);
     this._updateInfoStrip();
   }
 
-  // --- Sidebar (Annotations + Metadata) ---
+  // --- Inspector (Regions / Metadata / Display / Analyzer) ---
 
   _toggleSidebar(tab) {
     const sidebar = document.getElementById('app-sidebar');
@@ -1505,7 +1509,7 @@ class App {
       this._closeSidebar();
     } else {
       sidebar.classList.add('open');
-      if (this._sidebarWidth !== 340) {
+      if (this._sidebarWidth !== 320) {
         sidebar.style.width = this._sidebarWidth + 'px';
         sidebar.style.minWidth = this._sidebarWidth + 'px';
       }
@@ -1614,7 +1618,7 @@ class App {
       // Draw grid
       ctx.strokeStyle = 'rgba(255,255,255,0.08)';
       ctx.lineWidth = 1;
-      ctx.font = '9px -apple-system, sans-serif';
+      ctx.font = '9px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
       ctx.fillStyle = 'rgba(255,255,255,0.3)';
@@ -1887,7 +1891,7 @@ class App {
     // Grid
     ctx.strokeStyle = 'rgba(255,255,255,0.08)';
     ctx.lineWidth = 1;
-    ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.fillStyle = 'rgba(255,255,255,0.45)';
 
     // Frequency grid + labels
@@ -1903,7 +1907,7 @@ class App {
     }
     // Frequency axis label
     ctx.fillStyle = 'rgba(255,255,255,0.5)';
-    ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('Frequency (Hz)', pad.left + plotW / 2, pad.top + plotH + 20);
 
@@ -1911,7 +1915,7 @@ class App {
     ctx.fillStyle = 'rgba(255,255,255,0.45)';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     for (let db = dbMin; db <= dbMax; db += 20) {
       const y = dbToY(db);
       ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(pad.left + plotW, y); ctx.stroke();
@@ -1973,7 +1977,7 @@ class App {
       ctx.strokeStyle = 'rgba(255,255,255,0.1)';
       ctx.beginPath(); ctx.moveTo(pad.left, ly); ctx.lineTo(pad.left + plotW, ly); ctx.stroke();
 
-      ctx.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.font = '11px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'left';
       lines.forEach((line, i) => {
@@ -2008,7 +2012,7 @@ class App {
         textOffsetX = logoPad + logoSize + 6;
       }
       ctx.fillStyle = 'rgba(255,255,255,0.35)';
-      ctx.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.font = '11px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'left';
       ctx.fillText('Sound Explorer', textOffsetX, by + brandH / 2);
@@ -2041,82 +2045,241 @@ class App {
     }
   }
 
-  _addAnnotation() {
-    if (this.spectrogram.selectionStart === null) {
-      this._setStatus('Select a region first');
+  // The app keeps region bounds in samples (sessionStart / sessionEnd); the
+  // saved list uses seconds, the same format as the desktop app.
+
+  _initRegionList() {
+    this.regionList = new RegionList(document.getElementById('annotations-list'), {
+      show: (i) => this._showRegion(i),
+      exportWav: (i) => this._exportRegionWav(i),
+      remove: (i) => { this.annotations.splice(i, 1); this._regionsChanged(); },
+      rename: (i, name) => {
+        this.annotations[i].note = name;
+        this._regionsChanged();
+        this._setStatus(`Region renamed: "${name}"`);
+      },
+    });
+    this.regionList.render([]);
+  }
+
+  _regionsChanged() {
+    this.spectrogram.setAnnotations(this.annotations);
+    this._renderAnnotationsList();
+    this.commands?.refresh();
+  }
+
+  /** Wall-clock ISO strings for a sample range, or nulls without timecode. */
+  _regionWallClock(startSample, endSample) {
+    const first = this.spectrogram.files?.[0];
+    const startSec = this._wallClockAtSample(startSample);
+    // The end is exclusive: take the clock of the last sample and step past it,
+    // so a region ending at a gap between files does not get the next file's time.
+    const lastSec = this._wallClockAtSample(Math.max(startSample, endSample - 1));
+    const sr = first.sampleRate;
+    const endSec = lastSec === null ? null : Math.round((lastSec + 1 / sr) * sr) / sr;   // whole sample, no float drift
+    if (!first?.bext || startSec === null || endSec === null) return { start: null, end: null };
+    const date = first.bext.originationDate;
+    return { start: this._formatWallClockISO(date, startSec), end: this._formatWallClockISO(date, endSec) };
+  }
+
+  /**
+   * Add a region from the selection. It gets a default name and its name field
+   * opens in the Regions list straight away, so typing renames it (the same
+   * flow as the desktop app; see js/regions.js).
+   */
+  _addRegion() {
+    const sp = this.spectrogram;
+    if (!this._hasFile() || sp.selectionStart === null || sp.selectionEnd === null) {
+      this._setStatus('Select a time range first');
       return;
     }
+    const start = Math.min(sp.selectionStart, sp.selectionEnd);
+    const end = Math.max(sp.selectionStart, sp.selectionEnd);
+    const wall = this._regionWallClock(start, end);
+    this.annotations.push({
+      note: nextRegionName(this.annotations.map(a => a.note)),
+      sessionStart: start,
+      sessionEnd: end,
+      wallClockStartISO: wall.start,
+      wallClockEndISO: wall.end,
+    });
 
-    const note = document.getElementById('input-annotation-note').value.trim();
-    if (!note) return;
-
-    const sr = this.wavInfos[0].sampleRate;
-    const info = this.wavInfos[0];
-    const ann = {
-      sessionStart: this.spectrogram.selectionStart,
-      sessionEnd: this.spectrogram.selectionEnd,
-      note,
-    };
-
-    if (info.bext) {
-      const startSec = (info.bext.timeReference + ann.sessionStart) / sr;
-      const endSec = (info.bext.timeReference + ann.sessionEnd) / sr;
-      ann.wallClockStartISO = this._formatWallClockISO(info.bext.originationDate, startSec);
-      ann.wallClockEndISO = this._formatWallClockISO(info.bext.originationDate, endSec);
+    // Show it in the inspector, ready to be named
+    const sidebar = document.getElementById('app-sidebar');
+    if (!sidebar.classList.contains('open') || sidebar.querySelector('.sidebar-tab.active')?.dataset.tab !== 'annotations') {
+      this._toggleSidebar('annotations');
     }
-
-    this.annotations.push(ann);
-    this.spectrogram.setAnnotations(this.annotations);
-    document.getElementById('input-annotation-note').value = '';
-    this._renderAnnotationsList();
+    this._regionsChanged();
+    const sr = this.wavInfos[0].sampleRate;
+    this._setStatus(`Region added (${this._formatTime((end - start) / sr)}). Type a name and press Enter.`);
+    this.regionList.rename(this.annotations.length - 1);
   }
 
   _renderAnnotationsList() {
-    const list = document.getElementById('annotations-list');
-    list.innerHTML = '';
+    document.getElementById('annotation-count').textContent = this.annotations.length;
+    if (!this.regionList) return;
     const sr = this.wavInfos[0]?.sampleRate || 1;
+    const clockTime = (iso) => (iso.split('T')[1] || iso);
+    this.regionList.render(this.annotations.map(ann => {
+      const segs = this._hasFile() ? this._segmentsForRange(ann.sessionStart, ann.sessionEnd) : [];
+      return {
+        name: ann.note,
+        range: `${this._formatTime(ann.sessionStart / sr)} – ${this._formatTime(ann.sessionEnd / sr)}`,
+        clock: ann.wallClockStartISO && ann.wallClockEndISO
+          ? `${clockTime(ann.wallClockStartISO)} – ${clockTime(ann.wallClockEndISO)}` : '',
+        detail: segs.map(seg => {
+          const fsr = seg.wavInfo.sampleRate;
+          return `${seg.wavInfo.fileName} [${this._formatTime(seg.startSample / fsr)}–${this._formatTime((seg.startSample + seg.numSamples) / fsr)}]`;
+        }).join(', '),
+      };
+    }));
+  }
 
-    for (let i = 0; i < this.annotations.length; i++) {
-      const ann = this.annotations[i];
-      const div = document.createElement('div');
-      div.className = 'annotation-item';
-      const fromStr = this._formatTime(ann.sessionStart / sr);
-      const toStr = this._formatTime(ann.sessionEnd / sr);
-      div.innerHTML = `
-        <span class="annotation-time">${fromStr} - ${toStr}</span>
-        <span class="annotation-note">${ann.note}</span>
-        <button class="btn-small btn-del-annotation" data-idx="${i}">\u00D7</button>
-      `;
-      list.appendChild(div);
+  /** File name for one region's WAV, the same pattern as the desktop app. */
+  _regionFileName(ann) {
+    const base = ann.wallClockStartISO && ann.wallClockEndISO
+      ? `${ann.wallClockStartISO}--${ann.wallClockEndISO}_${ann.note}` : ann.note;
+    return base.replace(/[<>:"/\\|?*]/g, '_');
+  }
+
+  async _buildRegionWav(ann) {
+    const segments = this._segmentsForRange(ann.sessionStart, ann.sessionEnd);
+    if (segments.length === 0) throw new Error('the region is outside the loaded files');
+    const sr = segments[0].wavInfo.sampleRate;
+    return WavParser.buildWavBlobFromSegments(segments, this._buildBextInfo(ann.sessionStart, sr), sr);
+  }
+
+  async _exportRegionWav(index) {
+    const ann = this.annotations[index];
+    if (!ann) return;
+    this._setStatus(`Exporting "${ann.note}"...`);
+    try {
+      const blob = await this._buildRegionWav(ann);
+      const filename = `${this._regionFileName(ann)}.wav`;
+      this._triggerDownload(blob, filename);
+      this._setStatus(`Exported: ${filename}`);
+    } catch (err) {
+      this._setStatus(`Export failed: ${err.message}`);
+      console.error(err);
     }
+  }
 
-    list.querySelectorAll('.btn-del-annotation').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        const idx = parseInt(e.target.dataset.idx);
-        this.annotations.splice(idx, 1);
-        this.spectrogram.setAnnotations(this.annotations);
-        this._renderAnnotationsList();
-      });
-    });
+  /**
+   * Export every region as its own WAV. A browser cannot write into a folder
+   * the way the desktop app does, so the files come as one ZIP download, with
+   * the region list (regions.json) alongside them.
+   */
+  async _exportAllRegionsZip() {
+    if (this.annotations.length === 0 || !this._hasFile()) {
+      this._setStatus('No regions to export');
+      return;
+    }
+    const info = this.wavInfos[0];
+    const totalBytes = this.annotations.reduce((n, a) => n + (a.sessionEnd - a.sessionStart) * info.blockAlign, 0);
+    if (totalBytes > ZIP_MAX_BYTES * 0.95) {
+      this._setStatus(`The regions add up to ${(totalBytes / 1e9).toFixed(1)} GB, more than one ZIP download can hold (4 GB). ` +
+        'Export them one by one, or use the desktop app.');
+      return;
+    }
+    try {
+      const entries = [];
+      const used = new Set();
+      let skipped = 0;
+      for (let i = 0; i < this.annotations.length; i++) {
+        const ann = this.annotations[i];
+        this._setStatus(`Exporting ${i + 1}/${this.annotations.length}: "${ann.note}"...`);
+        let blob;
+        try { blob = await this._buildRegionWav(ann); } catch (err) { skipped++; console.error(err); continue; }
+        let name = this._regionFileName(ann);
+        for (let n = 2; used.has(name.toLowerCase()); n++) name = `${this._regionFileName(ann)} (${n})`;
+        used.add(name.toLowerCase());
+        entries.push({ name: `${name}.wav`, blob });
+      }
+      if (entries.length === 0) throw new Error('no region could be exported');
+      entries.push({ name: 'regions.json', blob: new Blob([this._regionListJSON()], { type: 'application/json' }) });
+      this._setStatus('Packing ZIP...');
+      const zip = await buildZip(entries, (done, total) => this._setStatus(`Packing ZIP... ${done}/${total}`));
+      const first = this.spectrogram.files?.[0]?.fileName || 'session';
+      const filename = `${first.replace(/\.wav$/i, '')}_regions.zip`;
+      this._triggerDownload(zip, filename);
+      this._setStatus(`Exported ${entries.length - 1}/${this.annotations.length} regions to ${filename}` +
+        (skipped ? ` (${skipped} skipped)` : ''));
+    } catch (err) {
+      this._setStatus(`Export failed: ${err.message}`);
+      console.error(err);
+    }
+  }
+
+  /** The region list in the format both apps save and load (times in seconds). */
+  _regionListJSON() {
+    const sr = this.wavInfos[0].sampleRate;
+    const files = this.spectrogram.files || [];
+    return JSON.stringify({
+      exportedAt: new Date().toISOString(),
+      session: {
+        files: files.map(f => f.fileName),
+        sampleRate: sr,
+        date: files[0]?.bext?.originationDate || null,
+        totalDuration: this.spectrogram.totalSamples / sr,
+      },
+      annotations: this.annotations.map(ann => ({
+        note: ann.note,
+        wallClockStart: ann.wallClockStartISO || null,
+        wallClockEnd: ann.wallClockEndISO || null,
+        sessionStart: ann.sessionStart / sr,
+        sessionEnd: ann.sessionEnd / sr,
+        segments: this._segmentsForRange(ann.sessionStart, ann.sessionEnd).map(seg => ({
+          file: seg.wavInfo.fileName,
+          startInFile: seg.startSample / seg.wavInfo.sampleRate,
+          endInFile: (seg.startSample + seg.numSamples) / seg.wavInfo.sampleRate,
+          originationDate: seg.wavInfo.bext?.originationDate || null,
+        })),
+      })),
+    }, null, 2);
   }
 
   _exportAnnotations() {
-    const json = JSON.stringify(this.annotations, null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
-    this._triggerDownload(blob, 'annotations.json');
+    this._triggerDownload(new Blob([this._regionListJSON()], { type: 'application/json' }), 'annotations.json');
+    this._setStatus(`Saved ${this.annotations.length} region${this.annotations.length !== 1 ? 's' : ''} to annotations.json`);
   }
 
+  /**
+   * Load a region list. Accepts the shared format ({ annotations: [...] },
+   * times in seconds, also written by the desktop app) and the bare array
+   * older versions of this app saved (times in samples).
+   */
   async _importAnnotations(file) {
-    if (!file) return;
-    const text = await file.text();
+    if (!file || !this._hasFile()) return;
     try {
-      const imported = JSON.parse(text);
-      this.annotations = imported;
-      this.spectrogram.setAnnotations(this.annotations);
-      this._renderAnnotationsList();
-      this._setStatus(`Imported ${imported.length} annotations`);
+      const data = JSON.parse(await file.text());
+      const sr = this.wavInfos[0].sampleRate;
+      const total = this.spectrogram.totalSamples;
+      const legacy = Array.isArray(data);
+      const list = legacy ? data : data.annotations;
+      if (!Array.isArray(list)) throw new Error('not a region list');
+      const regions = [];
+      for (const item of list) {
+        const a = Number(item.sessionStart), b = Number(item.sessionEnd);
+        if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+        const start = Math.max(0, Math.min(total, Math.round(legacy ? a : a * sr)));
+        const end = Math.max(0, Math.min(total, Math.round(legacy ? b : b * sr)));
+        if (end <= start) continue;
+        const wall = this._regionWallClock(start, end);
+        regions.push({
+          note: String(item.note || 'untitled'),
+          sessionStart: start,
+          sessionEnd: end,
+          wallClockStartISO: wall.start,
+          wallClockEndISO: wall.end,
+        });
+      }
+      this.annotations = regions;
+      this._regionsChanged();
+      const dropped = list.length - regions.length;
+      this._setStatus(`Loaded ${regions.length} region${regions.length !== 1 ? 's' : ''} from ${file.name}` +
+        (dropped ? ` (${dropped} outside this session or invalid, skipped)` : ''));
     } catch (err) {
-      this._setStatus('Failed to import annotations');
+      this._setStatus(`Could not load regions from ${file.name}: ${err.message}`);
     }
   }
 
@@ -2207,14 +2370,7 @@ class App {
   }
 
   _updateVUButton() {
-    const btn = document.getElementById('btn-vu');
-    if (this._bigVUVisible) {
-      btn.textContent = 'VU Meter';
-      btn.classList.add('active');
-    } else {
-      btn.textContent = 'VU Meter';
-      btn.classList.remove('active');
-    }
+    this.commands?.refresh();
   }
 
   _toggleBigVU() {
@@ -2350,13 +2506,13 @@ class App {
   }
 
   _adjustSpecGain(delta) {
-    const input = document.getElementById('input-spec-gain');
+    const input = document.getElementById('spect-gain');
     const newVal = Math.max(0, Math.min(80, parseFloat(input.value) + delta));
     input.value = newVal;
     this._spectGain = newVal;
     this.spectrogram.dbMax = this._spectGain;
     this.spectrogram.dbMin = this._spectGain - this._spectRange;
-    document.getElementById('label-spec-gain').textContent = `${newVal} dB`;
+    document.getElementById('spect-gain-value').textContent = `${newVal} dB`;
     this._debouncedRender();
   }
 
@@ -2399,7 +2555,7 @@ class App {
   }
 
   _setStatus(msg) {
-    document.getElementById('status-bar').textContent = msg;
+    document.getElementById('status').textContent = msg;
   }
 
   // --- Metadata editor ---
@@ -2425,7 +2581,7 @@ class App {
     document.getElementById('frm-eq-bits').value = info.bitsPerSample || '';
 
     // Status
-    const status = document.getElementById('meta-status');
+    const status = document.getElementById('frm-status');
     if (this._metadataPopulated) {
       return; // already populated, don't overwrite user edits
     }
@@ -2588,6 +2744,7 @@ class App {
 
   _downloadFRM() {
     const data = this._readMetadataForm();
+    rememberTags(document.getElementById('frm-tags').value);
     const text = serializeFRM(data);
     const blob = new Blob([text], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
@@ -2694,6 +2851,7 @@ class App {
     if (!document.getElementById('frm-apply-export')?.checked) return null;
     if (!this._metadataPopulated) return null;
     const formData = this._readMetadataForm();
+    rememberTags(document.getElementById('frm-tags').value);
     try {
       const ixmlMeta = formDataToIXML(formData, null, this.annotations);
       return buildIXML(ixmlMeta);
@@ -2738,7 +2896,7 @@ class App {
 
       // Show main UI if hidden
       document.getElementById('drop-zone').style.display = 'none';
-      document.getElementById('main-ui').style.display = 'flex';
+      document.getElementById('main-ui').style.display = 'grid';
 
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       this.spectrogram._updateCanvasSize();
@@ -2748,14 +2906,14 @@ class App {
 
       // Update frequency controls
       const nyquist = this._liveCapture.sampleRate / 2;
-      document.getElementById('input-freq-max').value = nyquist;
+      document.getElementById('max-freq').value = nyquist;
       this.spectrogram.freqMax = nyquist;
       this.spectrogram.freqMin = 0;
-      document.getElementById('input-freq-min').value = 0;
+      document.getElementById('min-freq').value = 0;
 
       // Auto-switch to Blackman-Harris for live (best sidelobe suppression)
       this.spectrogram.windowType = 'blackman-harris';
-      document.getElementById('select-fft-window').value = 'blackman-harris';
+      document.getElementById('fft-window').value = 'blackman-harris';
 
       // Connect spectrogram to live source
       this.spectrogram.setLiveSource(this._liveCapture);
@@ -2816,11 +2974,12 @@ class App {
       this._liveRecordingStartTime = null;
 
       if (this._liveInfoEls) {
-        this._liveInfoEls.wall.textContent = '';
-        this._liveInfoEls.pos.textContent = '';
-        this._liveInfoEls.dur.textContent = '';
-        this._liveInfoEls.file.textContent = '';
+        this._liveInfoEls.wall.textContent = '--:--:--';
+        this._liveInfoEls.pos.textContent = '0:00.00';
+        this._liveInfoEls.dur.textContent = '0:00';
+        this._liveInfoEls.file.textContent = 'No session loaded';
         this._liveInfoEls = null;
+        this._lastInfoText = this._lastWallText = '';
       }
 
       // If we have a recording, load it into file analysis mode
@@ -2907,13 +3066,13 @@ class App {
     // Cache DOM refs on first call
     if (!this._liveInfoEls) {
       this._liveInfoEls = {
-        wall: document.getElementById('info-wallclock'),
-        file: document.getElementById('info-file'),
-        pos: document.getElementById('info-position'),
-        dur: document.getElementById('info-duration'),
+        wall: document.getElementById('wall-time'),
+        file: document.getElementById('file-info'),
+        pos: document.getElementById('current-time'),
+        dur: document.getElementById('duration'),
       };
-      this._liveInfoEls.pos.textContent = '';
-      this._liveInfoEls.file.textContent = `Live ${this._liveCapture.sampleRate} Hz`;
+      this._liveInfoEls.pos.textContent = '0:00.00';
+      this._liveInfoEls.file.textContent = `Live input, ${this._liveCapture.sampleRate} Hz`;
       this._lastWallSec = -1;
     }
 
@@ -2922,15 +3081,16 @@ class App {
     const sec = now.getSeconds();
     if (sec !== this._lastWallSec) {
       const totalSec = now.getHours() * 3600 + now.getMinutes() * 60 + sec;
-      this._liveInfoEls.wall.textContent = `WALL ${this._formatHMS(totalSec)}`;
+      this._liveInfoEls.wall.textContent = this._formatHMS(totalSec);
       this._lastWallSec = sec;
     }
 
     if (this._liveCapture.isRecording && this._liveRecordingStartTime) {
       const elapsed = (performance.now() - this._liveRecordingStartTime) / 1000;
-      this._liveInfoEls.dur.textContent = `REC ${this._formatTime(elapsed)}`;
+      this._liveInfoEls.pos.textContent = this._formatTime(elapsed);
+      this._liveInfoEls.dur.textContent = 'recording';
     } else {
-      this._liveInfoEls.dur.textContent = '';
+      this._liveInfoEls.dur.textContent = 'live';
     }
 
     requestAnimationFrame(() => this._updateLiveStatus());

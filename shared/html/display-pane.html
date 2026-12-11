@@ -1,0 +1,113 @@
+<!-- Display settings (inspector tab). Same controls and ids in both apps. -->
+<div class="sidebar-pane" data-tab="display">
+  <div class="sidebar-body spec-body">
+    <div class="sub">Spectrogram</div>
+    <div class="spec">
+      <label class="k" for="spect-gain" title="Display brightness (dB offset)">Brightness</label>
+      <span class="v"><input type="range" id="spect-gain" min="0" max="80" value="0" step="1"><span class="num" id="spect-gain-value">0 dB</span></span>
+      <label class="k" for="dynamic-range" title="Dynamic range: lower values give higher contrast">Contrast</label>
+      <span class="v"><input type="range" id="dynamic-range" min="30" max="140" value="90" step="5"><span class="num" id="range-value">90 dB</span></span>
+      <label class="k" for="color-preset">Colours</label>
+      <span><select id="color-preset">
+        <option value="viridis" selected>Viridis</option>
+        <option value="magma">Magma</option>
+        <option value="inferno">Inferno</option>
+        <option value="grayscale">Grayscale</option>
+        <option value="green">Green</option>
+        <option value="hot">Hot</option>
+      </select></span>
+      <label class="k" for="fft-size" title="Larger sizes show finer frequency detail but less time precision">FFT size</label>
+      <span><select id="fft-size">
+        <option value="128">128</option>
+        <option value="256">256</option>
+        <option value="512">512</option>
+        <option value="1024">1024</option>
+        <option value="2048" selected>2048</option>
+        <option value="4096">4096</option>
+        <option value="8192">8192</option>
+        <option value="16384">16384</option>
+        <option value="32768">32768</option>
+      </select></span>
+      <label class="k" for="fft-window" title="Window function: frequency resolution against spectral leakage">Window</label>
+      <span><select id="fft-window">
+        <option value="hann" selected>Hann</option>
+        <option value="hamming">Hamming</option>
+        <option value="blackman-harris">Blackman-Harris</option>
+        <option value="flat-top">Flat top</option>
+      </select></span>
+      <div class="spec-row" id="channel-control" style="display:none">
+        <label class="k" for="channel-select" title="Which audio channel to analyse">Channel</label>
+        <span><select id="channel-select"></select></span>
+      </div>
+    </div>
+    <div class="sub">Frequency</div>
+    <div class="spec">
+      <label class="k" for="min-freq">Lowest, Hz</label>
+      <span><input type="number" id="min-freq" value="0" min="0" max="192000" step="100"></span>
+      <label class="k" for="max-freq">Highest, Hz</label>
+      <span><input type="number" id="max-freq" value="24000" min="500" max="192000" step="500"></span>
+      <label class="k" for="freq-preset">Preset</label>
+      <span><select id="freq-preset">
+        <option value="full">Full</option>
+        <option value="bird">Birds</option>
+        <option value="voice">Voice</option>
+        <option value="low">Low</option>
+        <option value="mid">Mid</option>
+      </select></span>
+      <label class="k" for="log-freq" title="Logarithmic frequency scale, closer to how we hear">Log scale</label>
+      <span class="v"><input type="checkbox" id="log-freq"></span>
+    </div>
+    <div id="display-audio">
+      <div class="sub">Audio</div>
+      <div class="spec">
+        <div class="spec-row" data-only="desktop">
+          <label class="k" for="audio-output">Output</label>
+          <span><select id="audio-output" title="Audio output device"></select></span>
+        </div>
+        <div class="spec-row" id="input-device-group" style="display:none">
+          <label class="k" for="select-input-device">Live input</label>
+          <span><select id="select-input-device" title="Audio input device for live mode"></select></span>
+        </div>
+      </div>
+    </div>
+    <div class="sub">Time and appearance</div>
+    <div class="spec">
+      <div class="spec-row">
+        <label class="k" for="tc-offset" title="Correct the recorder's clock, for example a recorder set to UTC">Clock offset</label>
+        <span><select id="tc-offset">
+          <option value="-12">−12 h</option>
+          <option value="-11">−11 h</option>
+          <option value="-10">−10 h</option>
+          <option value="-9">−9 h</option>
+          <option value="-8">−8 h</option>
+          <option value="-7">−7 h</option>
+          <option value="-6">−6 h</option>
+          <option value="-5">−5 h</option>
+          <option value="-4">−4 h</option>
+          <option value="-3">−3 h</option>
+          <option value="-2">−2 h</option>
+          <option value="-1">−1 h</option>
+          <option value="0" selected>0 h</option>
+          <option value="1">+1 h</option>
+          <option value="2">+2 h</option>
+          <option value="3">+3 h</option>
+          <option value="4">+4 h</option>
+          <option value="5">+5 h</option>
+          <option value="6">+6 h</option>
+          <option value="7">+7 h</option>
+          <option value="8">+8 h</option>
+          <option value="9">+9 h</option>
+          <option value="10">+10 h</option>
+          <option value="11">+11 h</option>
+          <option value="12">+12 h</option>
+        </select></span>
+      </div>
+      <label class="k" for="theme-select">Theme</label>
+      <span><select id="theme-select">
+        <option value="system">Same as system</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select></span>
+    </div>
+  </div>
+</div>

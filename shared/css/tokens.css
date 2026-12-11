@@ -1,0 +1,135 @@
+/* Sound Explorer — design tokens shared by the desktop and web apps.
+ *
+ * SOURCE OF TRUTH: shared/css/tokens.css
+ * Copies in apps/desktop/styles/ and apps/web/css/ are written by
+ * `node scripts/sync-shared.mjs` — edit here, never in the copies.
+ *
+ * One type family with tabular figures; a ruled grid on a plain ground.
+ * Colour carries meaning: green = clock time, blue = selection, red = playhead / record.
+ */
+
+/* Inter (SIL Open Font License, see fonts/Inter-LICENSE.txt), bundled so both
+   apps look the same offline and on machines without it installed. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/InterVariable.woff2") format("woff2");
+}
+
+:root {
+  --font: "Inter", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --radius: 0;
+  --u: 4px;
+  --row: 28px;
+
+  /* Ground and ink */
+  --paper: #ffffff;
+  --paper-2: #f5f5f2;
+  --ink: #111111;
+  --ink-2: #333333;
+  --ink-3: #666666;
+  --rule: #222222;
+  --rule-soft: #d6d6d2;
+  --hover: #eeeeea;
+  --pressed: #e2e2de;
+
+  /* Meaning */
+  --clock: #1c7a43;
+  --sel: #2c6cb0;
+  --sel-fill: rgba(64, 140, 220, 0.28);
+  --play: #d2362c;
+  --warn: #b5651d;
+  --region: #f3dfb4;
+  --region-ink: #4f3300;
+  --accent-fill: #2c6cb0;
+  --on-accent: #ffffff;
+
+  /* Spectrogram canvas — dark in both themes */
+  --canvas-bg: #141414;
+  --canvas-axis-text: #999999;
+  --canvas-axis-grid: rgba(150, 150, 150, 0.25);
+  --canvas-tick: #444444;
+  --canvas-selection: rgba(58, 122, 191, 0.2);
+  --canvas-selection-stroke: rgba(58, 122, 191, 0.7);
+  --canvas-wall-time: #2d8a4e;
+  --canvas-dim-text: #777777;
+  --canvas-label-bg: rgba(0, 0, 0, 0.5);
+  --canvas-label-text: #dddddd;
+  --canvas-file-boundary: rgba(200, 170, 60, 0.3);
+  --canvas-file-label: rgba(200, 170, 60, 0.5);
+  --canvas-divider: #888888;
+}
+
+/* Dark: set explicitly, or follow the system when no choice is stored */
+:root[data-theme="dark"] {
+  --paper: #121212;
+  --paper-2: #1a1a1a;
+  --ink: #ededed;
+  --ink-2: #cfcfcf;
+  --ink-3: #8e8e8e;
+  --rule: #4c4c4c;
+  --rule-soft: #2e2e2e;
+  --hover: #222222;
+  --pressed: #2c2c2c;
+
+  --clock: #7fc493;
+  --sel: #8ab4d6;
+  --sel-fill: rgba(138, 180, 214, 0.28);
+  --play: #ee5d52;
+  --warn: #d4944a;
+  --region: #5b4419;
+  --region-ink: #f5dca8;
+  --accent-fill: #3f7fc4;
+  --on-accent: #ffffff;
+
+  --canvas-bg: #111111;
+  --canvas-axis-grid: rgba(150, 150, 150, 0.15);
+  --canvas-selection: rgba(138, 180, 214, 0.2);
+  --canvas-selection-stroke: rgba(138, 180, 214, 0.6);
+  --canvas-wall-time: #7aba8a;
+  --canvas-dim-text: #666666;
+  --canvas-label-bg: rgba(0, 0, 0, 0.6);
+  --canvas-label-text: #cccccc;
+  --canvas-file-boundary: rgba(220, 200, 140, 0.25);
+  --canvas-file-label: rgba(220, 200, 140, 0.45);
+  --canvas-divider: #555555;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --paper: #121212;
+    --paper-2: #1a1a1a;
+    --ink: #ededed;
+    --ink-2: #cfcfcf;
+    --ink-3: #8e8e8e;
+    --rule: #4c4c4c;
+    --rule-soft: #2e2e2e;
+    --hover: #222222;
+    --pressed: #2c2c2c;
+    --clock: #7fc493;
+    --sel: #8ab4d6;
+    --sel-fill: rgba(138, 180, 214, 0.28);
+    --play: #ee5d52;
+    --warn: #d4944a;
+    --region: #5b4419;
+    --region-ink: #f5dca8;
+    --accent-fill: #3f7fc4;
+    --canvas-bg: #111111;
+    --canvas-wall-time: #7aba8a;
+  }
+}
+
+/* Base type: one family everywhere, figures that do not jitter */
+html {
+  font-family: var(--font);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "calt" 1;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea {
+  font-family: inherit;
+  font-variant-numeric: inherit;
+  font-feature-settings: inherit;
+}

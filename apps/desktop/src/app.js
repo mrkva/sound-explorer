@@ -10,6 +10,12 @@ import { parseFRM, serializeFRM, autoPopulateFromSession, annotationsToFRM, anno
 import { buildIXML, parseIXML, formDataToIXML, ixmlToFormData, syncPointsToAnnotations } from './ixml.js';
 import { LiveCapture } from './live-capture.js';
 import { VERSION } from './version.js';
+import { CommandRegistry } from './commands.js';
+import { initTheme, setTheme, toggleTheme, getTheme, getThemeChoice, onThemeChange } from './theme.js';
+import { editableReadout } from './readout.js';
+import { Timeline } from './timeline.js';
+import { RegionList, nextRegionName } from './regions.js';
+import { initTagSuggestions, rememberTags } from './tag-suggest.js';
 
 class App {
   constructor() {
@@ -24,18 +30,8 @@ class App {
 
     // DOM elements
     this.canvas = document.getElementById('spectrogram');
-    this.btnOpenFolder = document.getElementById('btn-open-folder');
-    this.btnOpenFile = document.getElementById('btn-open-file');
-    this.btnPlay = document.getElementById('btn-play');
-    this.btnStop = document.getElementById('btn-stop');
-    this.btnZoomIn = document.getElementById('btn-zoom-in');
-    this.btnZoomOut = document.getElementById('btn-zoom-out');
-    this.btnZoomFit = document.getElementById('btn-zoom-fit');
-    this.btnZoomSel = document.getElementById('btn-zoom-sel');
     this.currentTimeDisplay = document.getElementById('current-time');
     this.wallTimeDisplay = document.getElementById('wall-time');
-    this.wallTimeGroup = document.getElementById('wall-time-group');
-    this.posCell = document.getElementById('pos-cell');
     this.durationDisplay = document.getElementById('duration');
     this.fileInfoDisplay = document.getElementById('file-info');
     this.statusDisplay = document.getElementById('status');
@@ -72,7 +68,7 @@ class App {
     this._spectrumFreqMin = 20;
     this._spectrumFreqMax = null;
     this._spectrumFullscreen = false;
-    this._sidebarWidth = 420;
+    this._sidebarWidth = 320;
 
     // Preload logo for PNG exports
     this._logoImg = new Image();
@@ -80,15 +76,12 @@ class App {
 
     // Annotations
     this.annotations = [];
-    this.annotationDialog = document.getElementById('annotation-dialog');
-    this.annotationTimeInfo = document.getElementById('annotation-time-info');
-    this.annotationNoteInput = document.getElementById('annotation-note');
     this.annotationsSidebar = document.getElementById('app-sidebar');
     this.annotationsList = document.getElementById('annotations-list');
     this.annotationCount = document.getElementById('annotation-count');
     this._pendingSelection = null; // {start, end} in session time
-    this.selectionActions = document.getElementById('selection-actions');
-    this.selectionInfo = document.getElementById('selection-info');
+    this.selectionLengthInput = document.getElementById('selection-length');
+    this._loopEnabled = false; // Loop is a mode: while on, the selection repeats
     this.selectionStartInput = document.getElementById('selection-start');
     this.selectionEndInput = document.getElementById('selection-end');
     this.selectionDurationPreset = document.getElementById('selection-duration-preset');
@@ -116,39 +109,9 @@ class App {
     this._populateAudioOutputDevices();
     this._setupFRM();
     this._setupBrowser();
-    this._setupStripButtonStates();
     this._setupEditControls();
     this._applyVersion();
     this._showDisclaimer();
-  }
-
-  _setupStripButtonStates() {
-    const updateStrips = () => {
-      // Browse button active when browser panel is open
-      const browserOpen = this._browserPanel?.classList.contains('open');
-      document.getElementById('btn-browse')?.classList.toggle('active', !!browserOpen);
-
-      // Right strip buttons: only the active tab is highlighted, and only when sidebar is open
-      const sidebar = this.annotationsSidebar;
-      const sidebarOpen = sidebar?.classList.contains('open');
-      const activeTab = sidebar?.querySelector('.sidebar-tab.active')?.dataset.tab;
-      document.getElementById('btn-annotations')?.classList
-        .toggle('active', !!sidebarOpen && activeTab === 'annotations');
-      document.getElementById('btn-session-meta')?.classList
-        .toggle('active', !!sidebarOpen && activeTab === 'metadata');
-      document.getElementById('btn-spectrum')?.classList
-        .toggle('active', !!sidebarOpen && activeTab === 'spectrum');
-    };
-
-    const observer = new MutationObserver(updateStrips);
-    if (this._browserPanel) observer.observe(this._browserPanel, { attributes: true, attributeFilter: ['class'] });
-    if (this.annotationsSidebar) {
-      observer.observe(this.annotationsSidebar, { attributes: true, attributeFilter: ['class'] });
-      this.annotationsSidebar.querySelectorAll('.sidebar-tab').forEach(tab => {
-        observer.observe(tab, { attributes: true, attributeFilter: ['class'] });
-      });
-    }
-    updateStrips();
   }
 
   _applyVersion() {
@@ -323,28 +286,11 @@ class App {
       this.spectrogram.draw(time);
     };
 
-    this.engine.onEnded = () => {
-      this.btnPlay.textContent = '\u25B6 Play';
-    };
+    this.engine.onEnded = () => this.commands?.refresh();
   }
 
   _setupEventListeners() {
-    // Open folder
-    this.btnOpenFolder.addEventListener('click', () => this._openFolder());
-
-    // Open file(s)
-    this.btnOpenFile.addEventListener('click', () => this._openFiles());
-
-    // Live input
-    document.getElementById('btn-live-input').addEventListener('click', () => {
-      if (this._liveCapture && this._liveCapture.isCapturing) {
-        this._stopLive();
-      } else {
-        this._startLive();
-      }
-    });
-    document.getElementById('btn-live-record').addEventListener('click', () => this._toggleLiveRecord());
-    document.getElementById('btn-live-save').addEventListener('click', () => this._saveLiveRecording());
+    // Buttons carrying data-cmd are wired by the command registry (see _initCommands)
     document.getElementById('select-input-device').addEventListener('change', (e) => {
       if (this._liveCapture && this._liveCapture.isCapturing) {
         this._startLive(e.target.value);
@@ -356,70 +302,37 @@ class App {
       this.spectrogram._liveLastCol = 0;
     });
 
-    // Play/Pause
-    this.btnPlay.addEventListener('click', () => {
-      if (this.engine.isPlaying) {
-        this.engine.pause();
-        this.btnPlay.textContent = '\u25B6 Play';
-      } else {
-        this.engine.play();
-        this.btnPlay.textContent = '\u23F8 Pause';
-      }
+    // Position and Clock readouts: click (or press G) to type a time and jump there
+    this._posReadout = editableReadout(this.currentTimeDisplay, {
+      text: () => this._formatTimePrecise(this.engine.getCurrentTime()),
+      placeholder: 'M:SS',
+      canEdit: () => !!this.session && !this._isLive(),
+      commit: (value) => this._goToTime(value, 'position'),
     });
-
-    // Stop
-    this.btnStop.addEventListener('click', () => {
-      this.engine.clearLoop();
-      this.engine.stop();
-      this.btnPlay.textContent = '\u25B6 Play';
-      this.spectrogram.draw(0);
-      this._updateTimeDisplays(0);
+    this._clockReadout = editableReadout(this.wallTimeDisplay, {
+      placeholder: 'HH:MM:SS',
+      canEdit: () => this._hasWallClock() && !this._isLive(),
+      commit: (value) => this._goToTime(value, 'wall'),
     });
-
-    // Zoom — center on playback cursor, fall back to view center
-    this.btnZoomIn.addEventListener('click', () => {
-      const center = this.engine.getCurrentTime() || (this.spectrogram.viewStart + this.spectrogram.viewEnd) / 2;
-      this.spectrogram.zoom(center, 0.5);
-      this.spectrogram.computeVisible();
-    });
-
-    this.btnZoomOut.addEventListener('click', () => {
-      const center = this.engine.getCurrentTime() || (this.spectrogram.viewStart + this.spectrogram.viewEnd) / 2;
-      this.spectrogram.zoom(center, 2);
-      this.spectrogram.computeVisible();
-    });
-
-    this.btnZoomFit.addEventListener('click', () => {
-      const lo = this.spectrogram.trimStart != null ? this.spectrogram.trimStart : 0;
-      const hi = this.spectrogram.trimEnd != null ? this.spectrogram.trimEnd : this.spectrogram.totalDuration;
-      this.spectrogram.setView(lo, hi);
-      this.spectrogram.computeVisible();
-    });
-
-    this.btnZoomSel.addEventListener('click', () => this._zoomToSelection());
-
-    // Go to time: double-click POS / WALL cells in info strip to jump
-    this._setupEditableTimeCell(this.posCell, 'position', () => this._formatTimePrecise(this.engine.getCurrentTime()));
-    this._setupEditableTimeCell(this.wallTimeGroup, 'wall', () => this.wallTimeDisplay.textContent);
 
     // Audio gain (amplification or attenuation)
     this.audioGainSlider.addEventListener('input', (e) => {
-      const db = parseFloat(e.target.value);
+      const db = Math.max(-60, Math.min(60, parseFloat(e.target.value) || 0));
       this.engine.setGainDB(db);
       this.spectrogram.inputGainDB = db;
-      const valEl = document.getElementById('audio-gain-value');
-      if (valEl) valEl.textContent = `${db} dB`;
     });
 
     // Spectrogram gain (visual) - instant re-render, no FFT recompute
     this.spectGainSlider.addEventListener('input', (e) => {
       this.spectrogram.gainDB = parseFloat(e.target.value);
+      document.getElementById('spect-gain-value').textContent = `${e.target.value} dB`;
       this.spectrogram.rerender();
     });
 
     // Dynamic range - instant re-render, no FFT recompute
     this.dynamicRangeSlider.addEventListener('input', (e) => {
       this.spectrogram.dynamicRangeDB = parseInt(e.target.value);
+      document.getElementById('range-value').textContent = `${e.target.value} dB`;
       this.spectrogram.rerender();
     });
 
@@ -513,41 +426,6 @@ class App {
       this.fileListPanel.style.display = 'none';
     });
 
-    // Annotations sidebar toggle
-    document.getElementById('btn-annotations').addEventListener('click', () => {
-      this._toggleAnnotationsSidebar();
-    });
-
-    document.getElementById('btn-vu').addEventListener('click', () => {
-      this._toggleBigVU();
-    });
-
-    document.getElementById('btn-close-annotation').addEventListener('click', () => {
-      this.annotationDialog.style.display = 'none';
-    });
-
-    document.getElementById('btn-save-annotation').addEventListener('click', () => {
-      this._saveAnnotation();
-    });
-
-    this.annotationNoteInput.addEventListener('keydown', (e) => {
-      e.stopPropagation(); // Prevent keyboard shortcuts while typing
-      if (e.key === 'Enter') this._saveAnnotation();
-      if (e.key === 'Escape') {
-        this.annotationDialog.style.display = 'none';
-        this.annotationNoteInput.blur();
-      }
-    });
-
-    // Selection toolbar actions - toggle annotation dialog
-    document.getElementById('btn-annotate-selection').addEventListener('click', () => {
-      if (this.annotationDialog.style.display !== 'none') {
-        this.annotationDialog.style.display = 'none';
-      } else if (this._pendingSelection) {
-        this._showAnnotationDialog(this._pendingSelection.start, this._pendingSelection.end);
-      }
-    });
-
     // Precise selection time inputs. In Wall mode the values are times of day
     // (HH:MM:SS) and get mapped back onto the session timeline.
     const applySelectionTime = () => {
@@ -607,52 +485,46 @@ class App {
     this.selectionStartInput.addEventListener('change', applySelectionTime);
     this.selectionEndInput.addEventListener('change', applySelectionTime);
 
+    const applyLength = (dur) => {
+      if (!this.session || !(dur > 0)) return false;
+      // With no selection yet, the length starts at the playhead
+      const start = this._pendingSelection ? this._pendingSelection.start : this.engine.getCurrentTime();
+      if (!this._applySelection(start, start + dur)) {
+        this._setStatus('That range falls outside the loaded recordings');
+        return false;
+      }
+      return true;
+    };
     this.selectionDurationPreset.addEventListener('change', (e) => {
-      const dur = parseFloat(e.target.value);
-      if (!dur || !this._pendingSelection) return;
-      const start = this._pendingSelection.start;
-      this._applySelection(start, start + dur);
+      applyLength(parseFloat(e.target.value));
       e.target.value = ''; // Reset selector
     });
-
-    document.getElementById('btn-trim-selection').addEventListener('click', () => {
-      this._trimSelection();
+    this.selectionLengthInput.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter' || e.key === 'Escape') e.target.blur();
     });
-    document.getElementById('btn-untrim').addEventListener('click', () => {
-      this._untrimSession();
-    });
-    document.getElementById('btn-export-selection').addEventListener('click', () => {
-      this._exportSelectionAsWav();
-    });
-
-    this.btnExportSlowed = document.getElementById('btn-export-slowed');
-    this.btnExportSlowed.addEventListener('click', () => {
-      this._exportSelectionSlowed();
-    });
-
-    document.getElementById('btn-close-sidebar').addEventListener('click', () => {
-      this.annotationsSidebar.classList.remove('open');
-      if (this._spectrumFullscreen) {
-        this._spectrumFullscreen = false;
-        this.annotationsSidebar.classList.remove('spectrum-fullscreen');
+    this.selectionLengthInput.addEventListener('change', (e) => {
+      const text = e.target.value.trim();
+      const dur = text ? this._parseFlexibleTime(text) : null;
+      if (text && dur === null) this._setStatus('Invalid time format');
+      if (dur === null || !applyLength(dur)) {
+        const sel = this._pendingSelection;
+        e.target.value = sel ? this._formatTimePrecise(sel.end - sel.start) : '';
       }
-      this._stopSpectrumAnalyser();
     });
 
-    // Tab switching
+    // Inspector tabs
     this.annotationsSidebar.querySelectorAll('.sidebar-tab').forEach(tab => {
       tab.addEventListener('click', () => {
         if (tab.dataset.tab) this._switchSidebarTab(tab.dataset.tab);
       });
     });
 
-    // Spectrum analyser controls
-    document.getElementById('btn-spectrum').addEventListener('click', () => this._toggleSidebar('spectrum'));
+    // Analyzer controls
     document.getElementById('btn-spectrum-save').addEventListener('click', () => this._saveSpectrumLine());
     document.getElementById('btn-spectrum-clear').addEventListener('click', () => this._clearSpectrumLines());
     document.getElementById('btn-spectrum-export').addEventListener('click', () => this._exportSpectrumPNG());
     document.getElementById('btn-spectrum-fullscreen').addEventListener('click', () => this._toggleSpectrumFullscreen());
-    document.getElementById('btn-export-png').addEventListener('click', () => this._exportSpectrogramPNG());
 
     const freqMinInput = document.getElementById('spectrum-freq-min');
     const freqMaxInput = document.getElementById('spectrum-freq-max');
@@ -666,18 +538,6 @@ class App {
     });
 
     this._initSidebarResize();
-
-    document.getElementById('btn-export-annotations').addEventListener('click', () => {
-      this._exportAnnotations();
-    });
-
-    document.getElementById('btn-export-all-wavs').addEventListener('click', () => {
-      this._exportAllAnnotationsAsWav();
-    });
-
-    document.getElementById('btn-load-annotations').addEventListener('click', () => {
-      this._loadAnnotations();
-    });
 
     // Audio output device
     this.audioOutputSelect.addEventListener('change', (e) => {
@@ -699,125 +559,257 @@ class App {
       this._changePlayAsRate(parseFloat(e.target.value));
     });
 
-    // Keyboard shortcuts
-    document.addEventListener('keydown', (e) => {
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') {
-        if (e.key === 'Escape') e.target.blur();
-        return;
-      }
-
-      switch (e.code) {
-        case 'Space':
-          e.preventDefault();
-          this.btnPlay.click();
-          break;
-        case 'ArrowLeft':
-          e.preventDefault();
-          this.engine.seek(this.engine.getCurrentTime() - (e.shiftKey ? 10 : 1));
-          break;
-        case 'ArrowRight':
-          e.preventDefault();
-          this.engine.seek(this.engine.getCurrentTime() + (e.shiftKey ? 10 : 1));
-          break;
-        case 'ArrowUp':
-          e.preventDefault();
-          this._adjustSpectGain(5);
-          break;
-        case 'ArrowDown':
-          e.preventDefault();
-          this._adjustSpectGain(-5);
-          break;
-        case 'Home':
-          e.preventDefault();
-          this.engine.seek(0);
-          break;
-        case 'End':
-          e.preventDefault();
-          this.engine.seek(this.engine.getDuration());
-          break;
-        case 'KeyF':
-          e.preventDefault();
-          this.btnZoomFit.click();
-          break;
-        case 'KeyS':
-          e.preventDefault();
-          this._zoomToSelection();
-          break;
-        case 'KeyG':
-          e.preventDefault();
-          // Open inline editor: wall clock cell if session has timecode, else position
-          {
-            const hasWall = this.session?.sessionStartTime !== null &&
-                            this.session?.sessionStartTime !== undefined;
-            const cell = hasWall ? this.wallTimeGroup : this.posCell;
-            cell.dispatchEvent(new MouseEvent('dblclick'));
-          }
-          break;
-        case 'Equal':
-        case 'NumpadAdd':
-          e.preventDefault();
-          this.btnZoomIn.click();
-          break;
-        case 'Minus':
-        case 'NumpadSubtract':
-          e.preventDefault();
-          this.btnZoomOut.click();
-          break;
-        case 'KeyT':
-          e.preventDefault();
-          this._trimSelection();
-          break;
-        case 'KeyU':
-          e.preventDefault();
-          if (this.spectrogram.trimStart != null) this._untrimSession();
-          break;
-        case 'KeyB':
-          e.preventDefault();
-          if (this._browserPanel.classList.contains('open')) {
-            this._closeBrowser();
-          } else if (this._browserPath) {
-            this._backToBrowser();
-          }
-          break;
-        case 'Escape':
-          e.preventDefault();
-          this.spectrogram.selectionStart = null;
-          this.spectrogram.selectionEnd = null;
-          this.spectrogram.draw();
-          this._onSelectionCleared();
-          break;
-      }
-    });
-
-    // Shortcuts modal
-    const shortcutsModal = document.getElementById('shortcuts-modal');
-    document.getElementById('btn-shortcuts').addEventListener('click', () => {
-      shortcutsModal.style.display = 'flex';
-    });
-    document.getElementById('btn-close-shortcuts').addEventListener('click', () => {
-      shortcutsModal.style.display = 'none';
-    });
-    shortcutsModal.addEventListener('click', (e) => {
-      if (e.target === shortcutsModal) shortcutsModal.style.display = 'none';
-    });
-
-    // Theme toggle
-    const btnTheme = document.getElementById('btn-theme');
-    const savedTheme = localStorage.getItem('theme') || 'dark';
-    document.documentElement.setAttribute('data-theme', savedTheme);
-    btnTheme.textContent = savedTheme === 'light' ? '\u2600' : '\u263D';
-    btnTheme.addEventListener('click', () => {
-      const current = document.documentElement.getAttribute('data-theme');
-      const next = current === 'light' ? 'dark' : 'light';
-      document.documentElement.setAttribute('data-theme', next);
-      localStorage.setItem('theme', next);
-      btnTheme.textContent = next === 'light' ? '\u2600' : '\u263D';
+    // Theme (shared module: data-theme on <html>, follows the system until chosen)
+    const themeSelect = document.getElementById('theme-select');
+    const syncTheme = () => {
+      themeSelect.value = getThemeChoice();
       // Refresh spectrogram canvas colors
       if (this.spectrogram) {
         this.spectrogram._refreshThemeColors();
         this.spectrogram.draw();
       }
+    };
+    themeSelect.addEventListener('change', () => setTheme(themeSelect.value));
+    onThemeChange(syncTheme);
+    syncTheme(initTheme());
+
+    this._initCommands();
+    this._initTimeline();
+    this._initRegionList();
+    document.getElementById('btn-close-shortcuts').addEventListener('click', () => {
+      document.getElementById('shortcuts-dialog').close();
     });
+  }
+
+  /**
+   * Ruler, Files and Regions lanes, and the navigator (src/timeline.js, shared
+   * with the web app). It reads everything it shows through this adapter.
+   */
+  _initTimeline() {
+    const sp = this.spectrogram;
+    let computeTimer = null;
+    let filesFor = null, filesKey = '', files = [];
+    this.timeline = new Timeline({
+      view: () => {
+        if (this._isLive()) return { start: 0, end: 1, total: 1 };
+        if (!this.session) return null;
+        return { start: sp.viewStart, end: sp.viewEnd, total: sp.totalDuration, min: sp.trimStart ?? 0, max: sp.trimEnd ?? sp.totalDuration };
+      },
+      setView: (start, end) => {
+        sp.setView(start, end);
+        clearTimeout(computeTimer);
+        computeTimer = setTimeout(() => sp.computeVisible(), 150);
+      },
+      playhead: () => (this.session ? this.engine.getCurrentTime() : null),
+      seek: (t) => { this.engine.seek(t); this._updateTimeDisplays(t); sp.draw(t); },
+      selection: () => (sp.selectionStart != null && sp.selectionEnd != null
+        ? { start: Math.min(sp.selectionStart, sp.selectionEnd), end: Math.max(sp.selectionStart, sp.selectionEnd) } : null),
+      files: () => {
+        const key = `${this.session.files.length}|${this._tcOffsetHours}`;
+        if (filesFor !== this.session || filesKey !== key) {
+          filesFor = this.session; filesKey = key;
+          const hasClock = this._hasWallClock();
+          files = this.session.files.map(f => ({
+            name: f.fileName,
+            start: f.timeStart,
+            end: f.timeStart + f.duration,
+            clock: hasClock && f.wallClockStart != null
+              ? f.wallClockStart + (f.dayOffset || 0) * 86400 + (this._tcOffsetHours || 0) * 3600 : null,
+          }));
+        }
+        return files;
+      },
+      regions: () => this.annotations.map(a => ({ label: a.note, start: a.sessionStart, end: a.sessionEnd })),
+      showFile: (i) => {
+        const f = this.session.files[i];
+        sp.setView(f.timeStart, f.timeStart + f.duration);
+        sp.computeVisible();
+      },
+      showRegion: (i) => this._showRegion(i),
+      live: () => (this._isLive() ? sp._liveViewSeconds || 10 : 0),
+    }, {
+      ruler: document.getElementById('tl-ruler'),
+      rulerGutter: document.getElementById('tl-ruler-gut'),
+      files: document.getElementById('tl-files'),
+      regions: document.getElementById('tl-regions'),
+      navTrack: document.getElementById('nav-track'),
+      navWindow: document.getElementById('nav-win'),
+    });
+  }
+
+  /** Bring a region into view, select it and put the playhead at its start. */
+  _showRegion(index) {
+    const ann = this.annotations[index];
+    if (!ann) return;
+    // The same as typing the region's bounds into the selection fields: the
+    // fields, the loop range and the selection actions all follow.
+    if (this._applySelection(ann.sessionStart, ann.sessionEnd)) this._updateTimeDisplays(ann.sessionStart);
+  }
+
+  _isLive() {
+    return !!(this._liveCapture && this._liveCapture.isCapturing);
+  }
+
+  _hasWallClock() {
+    return !!this.session && this.session.sessionStartTime !== null && this.session.sessionStartTime !== undefined;
+  }
+
+  /**
+   * Commands: one list (src/commands.js, shared with the web app) feeds the
+   * application menu, the keyboard, the shortcuts dialog and every button with
+   * a data-cmd attribute. This only supplies the behaviour and the state.
+   */
+  _initCommands() {
+    const isLive = () => this._isLive();
+    const hasSession = () => !!this.session && !isLive();
+    const hasSel = () => hasSession() && !!this._pendingSelection;
+    const trimmed = () => this.spectrogram.trimStart != null;
+    const speed = () => parseFloat(this.outputSampleRateSelect.value) || 1;
+    const browserOpen = () => this._browserPanel.classList.contains('open');
+    const inspectorOpen = () => this.annotationsSidebar.classList.contains('open');
+    const sidebarShows = (tab) => inspectorOpen() &&
+      this.annotationsSidebar.querySelector('.sidebar-tab.active')?.dataset.tab === tab;
+    const seekBy = (delta) => this.engine.seek(this.engine.getCurrentTime() + delta);
+
+    const api = window.electronAPI;
+    const c = this.commands = new CommandRegistry({
+      native: api && api.setAppMenu ? { setMenu: (menus) => api.setAppMenu(menus), onCommand: (fn) => api.onMenuCommand(fn) } : null,
+    });
+
+    c.bindAll({
+      'file.openFiles':      { run: () => this._openFiles(), enabled: () => !isLive() },
+      'file.openFolder':     { run: () => this._openFolder(), enabled: () => !isLive() },
+      'file.exportWav':      { run: () => this._exportSelectionAsWav(), enabled: () => hasSel() || (hasSession() && trimmed()) },
+      'file.exportWavSpeed': { run: () => this._exportSelectionSlowed(), enabled: () => hasSel() && speed() !== 1 },
+      'file.exportImage':    { run: () => this._exportSpectrogramPNG(), enabled: () => !!this.session || isLive() },
+      'file.liveInput':      { run: () => this._toggleLive(), checked: isLive },
+      'file.record':         { run: () => this._toggleLiveRecord(), enabled: isLive, checked: () => !!this._liveCapture?.isRecording },
+      'file.saveRecording':  { run: () => this._saveLiveRecording(), enabled: () => !!this._liveRecordingBlob },
+
+      'edit.clearSelection': {
+        run: () => {
+          this.spectrogram.selectionStart = null;
+          this.spectrogram.selectionEnd = null;
+          this.spectrogram.draw();
+          this._onSelectionCleared();
+        },
+      },
+      // Type a time: the clock readout if the session has timecode, else the position
+      'edit.goTo':           { run: () => (this._hasWallClock() ? this._clockReadout : this._posReadout).edit(), enabled: hasSession },
+
+      'view.zoomIn':         { run: () => this._zoomBy(0.5), enabled: hasSession },
+      'view.zoomOut':        { run: () => this._zoomBy(2), enabled: hasSession },
+      'view.zoomFit':        { run: () => this._zoomFit(), enabled: hasSession },
+      'view.zoomSelection':  { run: () => this._zoomToSelection(), enabled: hasSel },
+      'view.focusSelection': { run: () => this._trimSelection(), enabled: hasSel },
+      'view.showAll':        { run: () => this._untrimSession(), enabled: () => hasSession() && trimmed() },
+      'view.brighter':       { run: () => this._adjustSpectGain(5) },
+      'view.darker':         { run: () => this._adjustSpectGain(-5) },
+      'view.files':          { run: () => this._toggleBrowser(), checked: browserOpen },
+      'view.inspector':      { run: () => this._toggleInspector(), checked: inspectorOpen },
+      'view.annotations':    { run: () => this._toggleSidebar('annotations'), checked: () => sidebarShows('annotations') },
+      'view.metadata':       { run: () => this._openFRMModal(), enabled: () => !!this.session, checked: () => sidebarShows('metadata') },
+      'view.display':        { run: () => this._toggleSidebar('display'), checked: () => sidebarShows('display') },
+      'view.spectrum':       { run: () => this._toggleSidebar('spectrum'), checked: () => sidebarShows('spectrum') },
+      'view.meter':          { run: () => this._toggleBigVU(), checked: () => this._bigVUVisible },
+      'view.darkTheme':      { run: () => toggleTheme(), checked: () => getTheme() === 'dark' },
+
+      'transport.playPause': { run: () => this._togglePlay(), enabled: hasSession, pressed: () => hasSession() && this.engine.isPlaying },
+      'transport.stop':      { run: () => this._stopPlayback(), enabled: hasSession },
+      'transport.start':     { run: () => this.engine.seek(0), enabled: hasSession },
+      'transport.end':       { run: () => this.engine.seek(this.engine.getDuration()), enabled: hasSession },
+      'transport.back1':     { run: () => seekBy(-1), enabled: hasSession },
+      'transport.forward1':  { run: () => seekBy(1), enabled: hasSession },
+      'transport.back10':    { run: () => seekBy(-10), enabled: hasSession },
+      'transport.forward10': { run: () => seekBy(10), enabled: hasSession },
+      'transport.loop':      { run: () => this._toggleLoop(), checked: () => this._loopEnabled },
+
+      'annotations.add':       { run: () => this._addRegion(), enabled: hasSel },
+      'annotations.exportAll': { run: () => this._exportAllAnnotationsAsWav(), enabled: () => hasSession() && this.annotations.length > 0 },
+      'annotations.save':      { run: () => this._exportAnnotations(), enabled: () => hasSession() && this.annotations.length > 0 },
+      'annotations.load':      { run: () => this._loadAnnotations(), enabled: hasSession },
+
+      'process.normalize':   { run: () => this._browserNormalizeBtn.click(), enabled: () => !this._browserNormalizeBtn.disabled },
+
+      'help.shortcuts':      { run: () => this._showShortcuts() },
+    });
+
+    c.attachKeyboard();
+    c.attachButtons(document);
+    // Buttons and the native menu show enabled / pressed state. The registry
+    // re-reads it after every interaction and on a slow tick, and only touches
+    // what actually changed.
+    c.autoRefresh();
+  }
+
+  // ── Transport and view actions (buttons, menu and keyboard all land here) ──
+
+  _togglePlay() {
+    if (this.engine.isPlaying) this.engine.pause();
+    else this.engine.play();
+  }
+
+  _stopPlayback() {
+    this.engine.stop();
+    this.spectrogram.draw(0);
+    this._updateTimeDisplays(0);
+  }
+
+  _toggleLoop() {
+    this._loopEnabled = !this._loopEnabled;
+    const sel = this._pendingSelection;
+    if (this._loopEnabled && sel) this.engine.setLoop(sel.start, sel.end);
+    else this.engine.clearLoop();
+    this._setStatus(this._loopEnabled ? 'Loop on: the selection repeats' : 'Loop off');
+  }
+
+  /** Zoom around the playhead, or the middle of the view when it is at zero. */
+  _zoomBy(factor) {
+    const center = this.engine.getCurrentTime() || (this.spectrogram.viewStart + this.spectrogram.viewEnd) / 2;
+    this.spectrogram.zoom(center, factor);
+    this.spectrogram.computeVisible();
+  }
+
+  _zoomFit() {
+    const lo = this.spectrogram.trimStart != null ? this.spectrogram.trimStart : 0;
+    const hi = this.spectrogram.trimEnd != null ? this.spectrogram.trimEnd : this.spectrogram.totalDuration;
+    this.spectrogram.setView(lo, hi);
+    this.spectrogram.computeVisible();
+  }
+
+  _toggleLive() {
+    if (this._isLive()) this._stopLive();
+    else this._startLive();
+  }
+
+  _toggleBrowser() {
+    if (this._browserPanel.classList.contains('open')) this._closeBrowser();
+    else if (this._browserPath) this._backToBrowser();
+    else this._enterBrowser();
+  }
+
+  /** Show or hide the inspector on whichever tab it was last on. */
+  _toggleInspector() {
+    const tab = this.annotationsSidebar.querySelector('.sidebar-tab.active')?.dataset.tab || 'annotations';
+    if (tab === 'metadata' && !this.annotationsSidebar.classList.contains('open')) this._openFRMModal();
+    else this._toggleSidebar(tab);
+  }
+
+  _showShortcuts() {
+    const dialog = document.getElementById('shortcuts-dialog');
+    this.commands.fillShortcutsTable(document.getElementById('shortcuts-table'), [
+      ['File browser', [
+        ['Rename selected file', 'F2'],
+      ]],
+      ['Mouse and trackpad', [
+        ['Select a time range', 'Drag'],
+        ['Pan the view', 'Right-drag'],
+        ['Pan in time', 'Scroll sideways'],
+        ['Zoom at the pointer', 'Pinch or Ctrl + scroll'],
+        ['Open WAV files', 'Drag and drop'],
+      ]],
+    ]);
+    if (!dialog.open) dialog.showModal();
   }
 
   _setupDragAndDrop() {
@@ -907,7 +899,6 @@ class App {
     const newVal = Math.max(0, Math.min(80, current + delta));
     this.spectGainSlider.value = newVal;
     this.spectGainSlider.dispatchEvent(new Event('input'));
-    document.getElementById('spect-gain-value').textContent = `+${newVal} dB`;
   }
 
   async _openFolder() {
@@ -1035,12 +1026,8 @@ class App {
     this.engine.setupChannelAnalysers(session.channels);
     this._buildBigVUMeter(session.channels);
 
-    // Show wall clock if available
-    if (session.sessionStartTime !== null) {
-      this.wallTimeGroup.style.display = '';
-    } else {
-      this.wallTimeGroup.style.display = 'none';
-    }
+    // The Clock cell stays in place; without timecode it has nothing to show
+    if (session.sessionStartTime === null) this.wallTimeDisplay.textContent = '--:--:--';
 
     // Update playback format display
     this._updatePlaybackFormat();
@@ -1051,14 +1038,9 @@ class App {
     this._setStatus(this._readyStatusMessage());
     this._updateTimeDisplays(0);
 
-    // Show file-dependent toolbar buttons
-    document.getElementById('btn-export-png').style.display = '';
-
-    // From/To range entry is available without dragging a selection first
-    this.selectionActions.style.display = 'flex';
     this.selectionStartInput.value = '';
     this.selectionEndInput.value = '';
-    this.selectionInfo.textContent = '';
+    this.selectionLengthInput.value = '';
     const wallAvailable = session.sessionStartTime !== null;
     this.selectionTimeBase.querySelector('option[value="wall"]').disabled = !wallAvailable;
     if (!wallAvailable) this.selectionTimeBase.value = 'file';
@@ -1288,13 +1270,7 @@ class App {
   }
 
   _updateVUButton() {
-    const btn = document.getElementById('btn-vu');
-    if (!btn) return;
-    if (this._bigVUVisible) {
-      btn.classList.add('active');
-    } else {
-      btn.classList.remove('active');
-    }
+    this.commands?.refresh();
   }
 
   _toggleBigVU() {
@@ -1515,74 +1491,26 @@ class App {
   _onSelectionMade(start, end) {
     this._pendingSelection = { start, end };
 
-    // Show selection info + action buttons in toolbar
-    const dur = end - start;
-    this.selectionInfo.textContent = this._formatTimePrecise(dur);
-    this.selectionActions.style.display = 'flex';
-    document.getElementById('btn-export-selection').style.display = '';
-    document.getElementById('btn-trim-selection').style.display = '';
-    this._updateExportSlowedButton();
+    this.selectionLengthInput.value = this._formatTimePrecise(end - start);
 
     // Populate precise time inputs
     this._populateSelectionInputs(start, end);
 
-    // Set up loop playback on the selection
-    this.engine.setLoop(start, end);
+    // Loop the selection while Loop is on, and put the playhead at its start so
+    // Space plays it. Playback is not started for the user.
+    if (this._loopEnabled) this.engine.setLoop(start, end);
+    else this.engine.clearLoop();
     this.engine.seek(start);
-    // Auto-play the loop
-    if (!this.engine.isPlaying) {
-      this.engine.play();
-      this.btnPlay.textContent = '\u23F8 Pause';
-    }
+    this.commands?.refresh();
   }
 
   _onSelectionCleared() {
     this._pendingSelection = null;
-    // Keep the From/To fields available so a range can still be typed in
-    this.selectionActions.style.display = this.session ? 'flex' : 'none';
-    this.selectionInfo.textContent = '';
+    this.selectionLengthInput.value = '';
     this.selectionStartInput.value = '';
     this.selectionEndInput.value = '';
-    document.getElementById('btn-export-selection').style.display = 'none';
-    document.getElementById('btn-trim-selection').style.display = 'none';
-    document.getElementById('btn-export-slowed').style.display = 'none';
-    this.annotationDialog.style.display = 'none';
     this.engine.clearLoop();
-  }
-
-  _showAnnotationDialog(startTime, endTime) {
-    this._pendingSelection = { start: startTime, end: endTime };
-
-    // Build info text showing file references and wall clock
-    const segments = this._getSelectionSegments(startTime, endTime);
-    let info = '';
-
-    for (const seg of segments) {
-      info += `<div><b>${seg.fileName}</b>  ${this._formatTimePrecise(seg.startInFile)} \u2013 ${this._formatTimePrecise(seg.endInFile)}</div>`;
-    }
-
-    if (this.session?.sessionStartTime !== null) {
-      const wallStart = this.session.toWallClock(startTime);
-      const wallEnd = this.session.toWallClock(endTime);
-      if (wallStart !== null && wallEnd !== null) {
-        const offsetSec = (this._tcOffsetHours || 0) * 3600;
-        info += `<div class="wall-clock-label">Wall: ${BWFParser.secondsToTimeString(wallStart + offsetSec)} \u2013 ${BWFParser.secondsToTimeString(wallEnd + offsetSec)}</div>`;
-      }
-    }
-
-    const duration = endTime - startTime;
-    info += `<div>Duration: ${this._formatTimePrecise(duration)}</div>`;
-
-    const gapSec = this.session?.gapSecondsWithin(startTime, endTime) || 0;
-    if (gapSec > 0.5) {
-      info += `<div class="wall-clock-label">\u26A0 ${this._formatTime(gapSec)} missing between recordings ` +
-              `\u2014 wall-clock span is ${this._formatTimePrecise(duration + gapSec)}</div>`;
-    }
-
-    this.annotationTimeInfo.innerHTML = info;
-    this.annotationDialog.style.display = 'block';
-    this.annotationNoteInput.value = '';
-    this.annotationNoteInput.focus();
+    this.commands?.refresh();
   }
 
   _getSelectionSegments(startTime, endTime) {
@@ -1609,11 +1537,15 @@ class App {
     return segments;
   }
 
-  _saveAnnotation() {
+  /**
+   * Add a region from the selection. It gets a default name and its name field
+   * opens in the Regions list straight away, so typing renames it (the same
+   * flow as the web app; see src/regions.js).
+   */
+  _addRegion() {
     if (!this._pendingSelection) return;
     const { start, end } = this._pendingSelection;
-    const note = this.annotationNoteInput.value.trim() || 'untitled';
-
+    const note = nextRegionName(this.annotations.map(a => a.note));
     const segments = this._getSelectionSegments(start, end);
 
     // Build wall clock ISO strings
@@ -1629,24 +1561,21 @@ class App {
       }
     }
 
-    this.annotations.push({
-      note,
-      sessionStart: start,
-      sessionEnd: end,
-      segments,
-      wallClockStartISO,
-      wallClockEndISO
-    });
+    this.annotations.push({ note, sessionStart: start, sessionEnd: end, segments, wallClockStartISO, wallClockEndISO });
 
-    this.annotationDialog.style.display = 'none';
-    this._pendingSelection = null;
+    // The selection stays (highlight, loop, fields), so it can still be exported or zoomed
     this._updateAnnotationsList();
-    this._setStatus(`Annotation saved: "${note}"`);
+    const gapSec = this.session?.gapSecondsWithin(start, end) || 0;
+    this._setStatus(`Region added (${this._formatTimePrecise(end - start)})` +
+      (gapSec > 0.5 ? ` \u2014 note: ${this._formatTime(gapSec)} is missing between recordings in this span` : '') +
+      '. Type a name and press Enter.');
 
-    // Show annotations sidebar
-    if (!this.annotationsSidebar.classList.contains('open')) {
-      this._toggleAnnotationsSidebar();
+    // Show it in the inspector, ready to be named
+    const sidebar = this.annotationsSidebar;
+    if (!sidebar.classList.contains('open') || sidebar.querySelector('.sidebar-tab.active')?.dataset.tab !== 'annotations') {
+      this._toggleSidebar('annotations');
     }
+    this.regionList.rename(this.annotations.length - 1);
   }
 
   _wallClockToISO(dateStr, wallSeconds) {
@@ -1670,82 +1599,33 @@ class App {
     return `${d}T${time}`;
   }
 
+  _initRegionList() {
+    this.regionList = new RegionList(this.annotationsList, {
+      show: (i) => this._showRegion(i),
+      exportWav: (i) => this._exportAnnotationAsWav(this.annotations[i]),
+      remove: (i) => { this.annotations.splice(i, 1); this._updateAnnotationsList(); },
+      rename: (i, name) => {
+        this.annotations[i].note = name;
+        this._updateAnnotationsList();
+        this._setStatus(`Region renamed: "${name}"`);
+      },
+    });
+    this.regionList.render([]);
+  }
+
   _updateAnnotationsList() {
     this.annotationCount.textContent = this.annotations.length;
-    this.annotationsList.innerHTML = '';
-
-    for (let i = 0; i < this.annotations.length; i++) {
-      const ann = this.annotations[i];
-      const item = document.createElement('div');
-      item.className = 'annotation-item';
-
-      let wallStr = '';
-      if (ann.wallClockStartISO && ann.wallClockEndISO) {
-        wallStr = `${ann.wallClockStartISO} \u2013 ${ann.wallClockEndISO}`;
-      }
-
-      let fileStr = ann.segments.map(s =>
-        `${s.fileName} [${this._formatTimePrecise(s.startInFile)}\u2013${this._formatTimePrecise(s.endInFile)}]`
-      ).join(', ');
-
-      item.innerHTML = `
-        <span class="ann-note">${this._escapeHtml(ann.note)}</span>
-        ${wallStr ? `<span class="ann-wall">${wallStr}</span>` : ''}
-        <span class="ann-file">${this._escapeHtml(fileStr)}</span>
-        <div class="ann-actions">
-          <button class="goto-btn" data-index="${i}">Go to</button>
-          <button class="export-btn" data-index="${i}">Export WAV</button>
-          <button class="delete-btn" data-index="${i}">Delete</button>
-        </div>
-      `;
-
-      this.annotationsList.appendChild(item);
-    }
-
-    // Wire up buttons
-    this.annotationsList.querySelectorAll('.goto-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const idx = parseInt(btn.dataset.index);
-        const ann = this.annotations[idx];
-        // Navigate to annotation
-        const padding = Math.max(2, (ann.sessionEnd - ann.sessionStart) * 0.2);
-        this.spectrogram.setView(ann.sessionStart - padding, ann.sessionEnd + padding);
-        this.spectrogram.selectionStart = ann.sessionStart;
-        this.spectrogram.selectionEnd = ann.sessionEnd;
-        this.spectrogram.computeVisible();
-        this.engine.seek(ann.sessionStart);
-        this._updateTimeDisplays(ann.sessionStart);
-      });
-    });
-
-    this.annotationsList.querySelectorAll('.export-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const idx = parseInt(btn.dataset.index);
-        this._exportAnnotationAsWav(this.annotations[idx]);
-      });
-    });
-
-    this.annotationsList.querySelectorAll('.delete-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (btn.dataset.confirm === 'yes') {
-          const idx = parseInt(btn.dataset.index);
-          this.annotations.splice(idx, 1);
-          this._updateAnnotationsList();
-        } else {
-          btn.dataset.confirm = 'yes';
-          btn.textContent = 'Sure?';
-          btn.classList.add('confirm');
-          setTimeout(() => {
-            btn.dataset.confirm = '';
-            btn.textContent = 'Delete';
-            btn.classList.remove('confirm');
-          }, 2000);
-        }
-      });
-    });
+    const clockTime = (iso) => (iso.split('T')[1] || iso);
+    this.regionList.render(this.annotations.map(ann => ({
+      name: ann.note,
+      range: `${this._formatTimePrecise(ann.sessionStart)} \u2013 ${this._formatTimePrecise(ann.sessionEnd)}`,
+      clock: ann.wallClockStartISO && ann.wallClockEndISO
+        ? `${clockTime(ann.wallClockStartISO)} \u2013 ${clockTime(ann.wallClockEndISO)}` : '',
+      detail: (ann.segments || []).map(seg =>
+        `${seg.fileName} [${this._formatTimePrecise(seg.startInFile)}\u2013${this._formatTimePrecise(seg.endInFile)}]`
+      ).join(', '),
+    })));
+    this.commands?.refresh();
 
     // Sync annotations to spectrogram for timeline markers
     this._syncAnnotationsToSpectrogram();
@@ -1806,7 +1686,7 @@ class App {
 
   async _exportAnnotations() {
     if (this.annotations.length === 0) {
-      this._setStatus('No annotations to export');
+      this._setStatus('No regions to export');
       return;
     }
 
@@ -1819,7 +1699,7 @@ class App {
         const xml = buildIXML(ixmlMeta);
         const results = await window.electronAPI.writeIXMLToFolder(this._sessionFolderPath, xml);
         const ok = results.filter(r => r.success).length;
-        this._setStatus(`Saved ${this.annotations.length} annotations as iXML SYNC_POINTs to ${ok} WAV file${ok !== 1 ? 's' : ''}`);
+        this._setStatus(`Saved ${this.annotations.length} regions as iXML SYNC_POINTs to ${ok} WAV file${ok !== 1 ? 's' : ''}`);
         return;
       }
       // Save as session.frm.txt
@@ -1830,7 +1710,7 @@ class App {
       await window.electronAPI.writeFile(frmPath, yaml);
       this._frmLoaded = true;
       this._ixmlSource = 'frm';
-      this._setStatus(`Saved ${this.annotations.length} annotations to session.frm.txt`);
+      this._setStatus(`Saved ${this.annotations.length} regions to session.frm.txt`);
       return;
     }
 
@@ -1842,7 +1722,7 @@ class App {
     }
 
     const filePath = await window.electronAPI.saveFileDialog({
-      title: 'Export Annotations',
+      title: 'Save region list',
       defaultPath,
       filters: [
         { name: 'JSON', extensions: ['json'] },
@@ -1883,7 +1763,7 @@ class App {
     const script = this._generateCutScript(exportData);
     await window.electronAPI.writeFile(scriptPath, script);
 
-    this._setStatus(`Exported ${this.annotations.length} annotations to ${filePath}`);
+    this._setStatus(`Exported ${this.annotations.length} regions to ${filePath}`);
   }
 
   _generateCutScript(exportData) {
@@ -1985,7 +1865,9 @@ class App {
     this.spectrogram.selectionStart = null;
     this.spectrogram.selectionEnd = null;
     this._pendingSelection = null;
-    this.selectionActions.style.display = 'none';
+    this.selectionLengthInput.value = '';
+    this.selectionStartInput.value = '';
+    this.selectionEndInput.value = '';
 
     this.spectrogram.setView(start, end);
     this.spectrogram.computeVisible();
@@ -2015,10 +1897,6 @@ class App {
    */
   _updateTrimUI() {
     const isTrimmed = this.spectrogram.trimStart != null;
-    const untrimBtn = document.getElementById('btn-untrim');
-    if (untrimBtn) {
-      untrimBtn.style.display = isTrimmed ? '' : 'none';
-    }
     // Update duration display to show trimmed duration
     if (isTrimmed) {
       const dur = this.spectrogram.trimEnd - this.spectrogram.trimStart;
@@ -2041,7 +1919,7 @@ class App {
     } else {
       return;
     }
-    const note = this.annotationNoteInput.value.trim() || 'selection';
+    const note = 'selection';
 
     // Build a temporary annotation for the export
     const segments = this._getSelectionSegments(start, end);
@@ -2067,7 +1945,7 @@ class App {
     if (speed === 1) return;
 
     const { start, end } = this._pendingSelection;
-    const note = this.annotationNoteInput.value.trim() || 'selection';
+    const note = 'selection';
     const targetSampleRate = Math.round(this.session.sampleRate * speed);
     const speedLabel = `${speed}x`;
 
@@ -2185,7 +2063,7 @@ class App {
 
   async _exportAllAnnotationsAsWav() {
     if (this.annotations.length === 0 || !this.session) {
-      this._setStatus('No annotations to export');
+      this._setStatus('No regions to export');
       return;
     }
 
@@ -2208,7 +2086,7 @@ class App {
       }
     }
 
-    this._setStatus(`Exported ${exported}/${this.annotations.length} annotations to ${dirPath.split(/[/\\]/).pop()}/`);
+    this._setStatus(`Exported ${exported}/${this.annotations.length} regions to ${dirPath.split(/[/\\]/).pop()}/`);
   }
 
   async _loadAnnotations() {
@@ -2231,7 +2109,7 @@ class App {
           if (!this.annotationsSidebar.classList.contains('open')) {
             this._toggleAnnotationsSidebar();
           }
-          this._setStatus(`Loaded ${appAnns.length} annotations from ${filePath.split(/[/\\]/).pop()}`);
+          this._setStatus(`Loaded ${appAnns.length} regions from ${filePath.split(/[/\\]/).pop()}`);
         }
       } catch (err) {
         this._setStatus('Error loading FRM file: ' + err.message);
@@ -2246,7 +2124,7 @@ class App {
       if (!this.annotationsSidebar.classList.contains('open')) {
         this._toggleAnnotationsSidebar();
       }
-      this._setStatus(`Loaded ${count} annotations from ${jsonPath.split(/[/\\]/).pop()}`);
+      this._setStatus(`Loaded ${count} regions from ${jsonPath.split(/[/\\]/).pop()}`);
     }
   }
 
@@ -2262,15 +2140,19 @@ class App {
           note: ann.note,
           sessionStart: ann.sessionStart,
           sessionEnd: ann.sessionEnd,
-          segments: ann.segments.map(s => ({
-            fileName: s.file,
-            filePath: s.filePath,
-            startInFile: s.startInFile,
-            endInFile: s.endInFile,
-            originationDate: s.originationDate,
-            wallClockStart: null,
-            wallClockEnd: null
-          })),
+          // A list saved by the web app has no file paths (a browser never
+          // sees them), so the segments are worked out again from the session.
+          segments: Array.isArray(ann.segments) && ann.segments.length > 0 && ann.segments.every(s => s.filePath)
+            ? ann.segments.map(s => ({
+              fileName: s.file,
+              filePath: s.filePath,
+              startInFile: s.startInFile,
+              endInFile: s.endInFile,
+              originationDate: s.originationDate,
+              wallClockStart: null,
+              wallClockEnd: null
+            }))
+            : this._getSelectionSegments(ann.sessionStart, ann.sessionEnd),
           wallClockStartISO: ann.wallClockStart,
           wallClockEndISO: ann.wallClockEnd
         });
@@ -2319,7 +2201,7 @@ class App {
         if (!this.annotationsSidebar.classList.contains('open')) {
           this._toggleAnnotationsSidebar();
         }
-        this._setStatus(`Auto-loaded ${count} annotations from ${path.split(/[/\\]/).pop()}`);
+        this._setStatus(`Auto-loaded ${count} regions from ${path.split(/[/\\]/).pop()}`);
         return;
       }
     }
@@ -2376,6 +2258,9 @@ class App {
 
   _setStatus(text) {
     this.statusDisplay.textContent = text;
+    this.statusDisplay.title = text;
+    // Status changes mark most state changes — keep the application menu in step
+    this.commands?.refresh();
   }
 
   // ── Output sample rate (decimation for ultrasonic content) ─────────
@@ -2431,15 +2316,7 @@ class App {
   }
 
   _updateExportSlowedButton() {
-    const speed = parseFloat(this.outputSampleRateSelect.value) || 1;
-    const btn = this.btnExportSlowed;
-    if (speed !== 1 && this._pendingSelection) {
-      btn.style.display = '';
-      btn.textContent = `Export ${speed}x`;
-      btn.title = `Export selection at ${speed}x speed (sample rate ${Math.round(this.session.sampleRate * speed)} Hz)`;
-    } else {
-      btn.style.display = 'none';
-    }
+    this.commands?.refresh();
   }
 
   // ── Tabbed sidebar ──────────────────────────────────────────────
@@ -2464,7 +2341,7 @@ class App {
     } else {
       // Open sidebar and switch to requested tab
       sidebar.classList.add('open');
-      if (this._sidebarWidth !== 420) {
+      if (this._sidebarWidth !== 320) {
         sidebar.style.width = this._sidebarWidth + 'px';
         sidebar.style.minWidth = this._sidebarWidth + 'px';
       }
@@ -2617,7 +2494,7 @@ class App {
       // Grid
       ctx.strokeStyle = 'rgba(255,255,255,0.08)';
       ctx.lineWidth = 1;
-      ctx.font = '9px -apple-system, sans-serif';
+      ctx.font = '9px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
       ctx.fillStyle = 'rgba(255,255,255,0.3)';
@@ -2807,7 +2684,7 @@ class App {
 
     ctx.strokeStyle = 'rgba(255,255,255,0.08)';
     ctx.lineWidth = 1;
-    ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.fillStyle = 'rgba(255,255,255,0.45)';
 
     const freqTicks = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000];
@@ -2842,7 +2719,7 @@ class App {
       const ly = pad.top + plotH + pad.bottom;
       ctx.strokeStyle = 'rgba(255,255,255,0.1)';
       ctx.beginPath(); ctx.moveTo(pad.left, ly); ctx.lineTo(pad.left + plotW, ly); ctx.stroke();
-      ctx.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.font = '11px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'left';
       lines.forEach((line, i) => {
@@ -2875,7 +2752,7 @@ class App {
         textOffsetX = logoPad + logoSize + 6;
       }
       ctx.fillStyle = 'rgba(255,255,255,0.35)';
-      ctx.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.font = '11px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'left';
       ctx.fillText('Sound Explorer', textOffsetX, by + brandH / 2);
@@ -2915,7 +2792,7 @@ class App {
     const marginB = hasWallClock ? 56 : 42;
     const brandH = 28;
     const plotW = this.canvas.width - 50;
-    const plotH = this.canvas.height - 40; // desktop uses fixed 40px bottom axis
+    const plotH = this.canvas.height; // the canvas has no time axis of its own (it is the ruler)
     const totalW = marginL + plotW + marginR;
     const totalH = marginT + plotH + marginB + brandH;
 
@@ -2934,7 +2811,7 @@ class App {
     ctx.fillStyle = '#999';
     ctx.strokeStyle = '#555';
     ctx.lineWidth = 1;
-    ctx.font = '10px monospace';
+    ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
 
@@ -2949,20 +2826,20 @@ class App {
         const wallSec = this.session.toWallClock(t);
         if (wallSec !== null) {
           ctx.fillStyle = '#7a9ec2';
-          ctx.font = '9px monospace';
+          ctx.font = '9px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
           ctx.fillText(this._formatHMS(wallSec), x, marginT + plotH + 22);
           ctx.fillStyle = '#999';
-          ctx.font = '10px monospace';
+          ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
         }
       }
     }
     const timeLabelY = hasWallClock ? marginT + plotH + 40 : marginT + plotH + 28;
     ctx.fillStyle = 'rgba(255,255,255,0.5)';
-    ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.fillText(hasWallClock ? 'Time / Wall Clock' : 'Time', marginL + plotW / 2, timeLabelY);
 
     ctx.fillStyle = '#999';
-    ctx.font = '10px monospace';
+    ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
     const numFreqTicks = Math.max(2, Math.floor(plotH / 60));
@@ -2987,7 +2864,7 @@ class App {
 
     ctx.save();
     ctx.fillStyle = 'rgba(255,255,255,0.5)';
-    ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.translate(12, marginT + plotH / 2);
     ctx.rotate(-Math.PI / 2);
     ctx.textAlign = 'center';
@@ -3012,7 +2889,7 @@ class App {
       textOffsetX = logoPad + logoSize + 6;
     }
     ctx.fillStyle = 'rgba(255,255,255,0.35)';
-    ctx.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = '11px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.fillText('Sound Explorer', textOffsetX, by + brandH / 2);
@@ -3165,53 +3042,6 @@ class App {
 
   // ── Inline time editor (POS / WALL cells) ──────────────────────────
 
-  _setupEditableTimeCell(cellEl, mode, getCurrentText) {
-    if (!cellEl) return;
-    cellEl.addEventListener('dblclick', (e) => {
-      e.preventDefault();
-      if (cellEl._editing) return;
-      // Guard: WALL cell only makes sense if session has timecode
-      if (mode === 'wall') {
-        const hasWall = this.session?.sessionStartTime !== null &&
-                        this.session?.sessionStartTime !== undefined;
-        if (!hasWall) return;
-      }
-      cellEl._editing = true;
-
-      // Remember children to restore, then swap to input
-      const origChildren = [...cellEl.childNodes];
-      const label = cellEl.querySelector('.info-label');
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.className = 'info-edit-input';
-      input.value = getCurrentText();
-      input.placeholder = mode === 'wall' ? 'HH:MM:SS' : 'M:SS';
-
-      cellEl.innerHTML = '';
-      if (label) cellEl.appendChild(label);
-      cellEl.appendChild(input);
-      input.focus();
-      input.select();
-
-      const cleanup = () => {
-        cellEl.innerHTML = '';
-        for (const node of origChildren) cellEl.appendChild(node);
-        cellEl._editing = false;
-      };
-
-      input.addEventListener('keydown', (ke) => {
-        if (ke.key === 'Enter') {
-          const val = input.value;
-          cleanup();
-          this._goToTime(val, mode);
-        } else if (ke.key === 'Escape') {
-          cleanup();
-        }
-      });
-      input.addEventListener('blur', () => cleanup());
-    });
-  }
-
   // ── Date picker for multi-date sessions ─────────────────────────────
 
   _populateDatePicker() {
@@ -3265,9 +3095,7 @@ class App {
     const saveAsBtn = document.getElementById('frm-save-as');
     const saveIxmlBtn = document.getElementById('frm-save-ixml');
     const saveIxmlFileBtn = document.getElementById('frm-save-ixml-file');
-    const openBtn = document.getElementById('btn-session-meta');
 
-    openBtn.addEventListener('click', () => this._openFRMModal());
     saveBtn.addEventListener('click', () => this._saveFRM());
     saveAsBtn.addEventListener('click', () => this._saveFRMAs());
     saveIxmlBtn.addEventListener('click', () => this._saveIXMLToFolder());
@@ -3838,108 +3666,12 @@ class App {
 
   // ── Tag autocomplete (localStorage) ──────────────────────────────────
 
-  _loadTagHistory() {
-    try {
-      return JSON.parse(localStorage.getItem('fre-tags') || '[]');
-    } catch { return []; }
-  }
-
   _persistTags() {
-    const tagsStr = document.getElementById('frm-tags').value.trim();
-    if (!tagsStr) return;
-    const newTags = tagsStr.split(',').map(t => t.trim().toLowerCase()).filter(Boolean);
-    const history = this._loadTagHistory();
-    // Prepend new tags, dedupe, cap at 200
-    const set = new Set(newTags);
-    for (const t of history) set.add(t);
-    const merged = [...set].slice(0, 200);
-    localStorage.setItem('fre-tags', JSON.stringify(merged));
+    rememberTags(document.getElementById('frm-tags').value);
   }
 
   _setupTagAutocomplete() {
-    const input = document.getElementById('frm-tags');
-    const container = document.getElementById('frm-tags-suggestions');
-    let activeIdx = -1;
-
-    input.addEventListener('input', () => {
-      this._updateTagSuggestions();
-    });
-
-    input.addEventListener('keydown', (e) => {
-      const items = container.querySelectorAll('.frm-suggestion-item');
-      if (!container.classList.contains('open') || items.length === 0) return;
-
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        activeIdx = Math.min(activeIdx + 1, items.length - 1);
-        items.forEach((el, i) => el.classList.toggle('active', i === activeIdx));
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        activeIdx = Math.max(activeIdx - 1, 0);
-        items.forEach((el, i) => el.classList.toggle('active', i === activeIdx));
-      } else if (e.key === 'Tab' || e.key === 'Enter') {
-        if (activeIdx >= 0 && items[activeIdx]) {
-          e.preventDefault();
-          this._acceptTagSuggestion(items[activeIdx].textContent);
-        }
-      }
-    });
-
-    input.addEventListener('blur', () => {
-      // Delay to allow click on suggestion
-      setTimeout(() => {
-        container.classList.remove('open');
-        activeIdx = -1;
-      }, 150);
-    });
-  }
-
-  _updateTagSuggestions() {
-    const input = document.getElementById('frm-tags');
-    const container = document.getElementById('frm-tags-suggestions');
-    const val = input.value;
-    const lastComma = val.lastIndexOf(',');
-    const current = (lastComma >= 0 ? val.slice(lastComma + 1) : val).trim().toLowerCase();
-
-    if (current.length === 0) {
-      container.classList.remove('open');
-      return;
-    }
-
-    // Tags already in the input (to exclude from suggestions)
-    const existing = new Set(val.split(',').map(t => t.trim().toLowerCase()).filter(Boolean));
-    const history = this._loadTagHistory();
-    const matches = history
-      .filter(t => t.startsWith(current) && !existing.has(t))
-      .slice(0, 8);
-
-    if (matches.length === 0) {
-      container.classList.remove('open');
-      return;
-    }
-
-    container.innerHTML = matches.map(t =>
-      `<div class="frm-suggestion-item">${this._escapeHtml(t)}</div>`
-    ).join('');
-    container.classList.add('open');
-
-    container.querySelectorAll('.frm-suggestion-item').forEach(el => {
-      el.addEventListener('mousedown', (e) => {
-        e.preventDefault();
-        this._acceptTagSuggestion(el.textContent);
-      });
-    });
-  }
-
-  _acceptTagSuggestion(tag) {
-    const input = document.getElementById('frm-tags');
-    const container = document.getElementById('frm-tags-suggestions');
-    const val = input.value;
-    const lastComma = val.lastIndexOf(',');
-    const before = lastComma >= 0 ? val.slice(0, lastComma + 1) + ' ' : '';
-    input.value = before + tag + ', ';
-    container.classList.remove('open');
-    input.focus();
+    initTagSuggestions(document.getElementById('frm-tags'));
   }
 
   // --- Live Input ---
@@ -3997,27 +3729,9 @@ class App {
       // Connect spectrogram to live source
       this.spectrogram.setLiveSource(this._liveCapture);
 
-      // Show live controls, hide file controls
+      // Show the live cell; file-only commands disable themselves (see _initCommands)
       document.getElementById('live-controls').style.display = '';
-      const liveBtn = document.getElementById('btn-live-input');
-      liveBtn.classList.add('live-active');
-      liveBtn.textContent = 'Stop Live';
-      document.getElementById('btn-live-record').style.display = '';
-      this.btnPlay.style.display = 'none';
-      this.btnStop.style.display = 'none';
-      // Hide file-only toolbar controls
-      for (const id of ['btn-open-folder', 'btn-open-file', 'output-samplerate',
-          'btn-export-selection', 'btn-export-slowed', 'btn-export-png',
-          'btn-zoom-in', 'btn-zoom-out', 'btn-zoom-fit', 'btn-zoom-sel',
-          'btn-trim-selection', 'btn-untrim', 'btn-annotations', 'btn-session-meta',
-          'pos-cell', 'wall-time-group']) {
-        const el = document.getElementById(id);
-        if (el) el.style.display = 'none';
-      }
-      // Hide toolbar groups that are file-only (separators, labels)
-      document.querySelectorAll('.toolbar-primary .toolbar-separator, .toolbar-primary label[for="output-samplerate"]').forEach(
-        el => el.style.display = 'none'
-      );
+      document.getElementById('input-device-group').style.display = '';
 
       this._setStatus(`Live input: ${this._liveCapture.sampleRate} Hz`);
       this._updateLiveStatus();
@@ -4051,26 +3765,10 @@ class App {
     }
 
     document.getElementById('live-controls').style.display = 'none';
-    const liveBtn = document.getElementById('btn-live-input');
-    liveBtn.classList.remove('live-active');
-    liveBtn.textContent = 'Live Input';
-    document.getElementById('btn-live-record').style.display = 'none';
-    document.getElementById('btn-live-save').style.display = 'none';
-    this.btnPlay.style.display = '';
-    this.btnStop.style.display = '';
-    // Restore file-only toolbar controls
-    for (const id of ['btn-open-folder', 'btn-open-file', 'output-samplerate',
-        'btn-export-png',
-        'btn-zoom-in', 'btn-zoom-out', 'btn-zoom-fit', 'btn-zoom-sel',
-        'btn-annotations', 'btn-session-meta',
-        'pos-cell', 'wall-time-group']) {
-      const el = document.getElementById(id);
-      if (el) el.style.display = '';
-    }
-    // Restore toolbar groups
-    document.querySelectorAll('.toolbar-primary .toolbar-separator, .toolbar-primary label[for="output-samplerate"]').forEach(
-      el => el.style.display = ''
-    );
+    document.getElementById('input-device-group').style.display = 'none';
+    document.getElementById('live-status').textContent = '';
+    if (this.session) this._updateTimeDisplays(this.engine.getCurrentTime());
+    else { this.currentTimeDisplay.textContent = '0:00.00'; this.wallTimeDisplay.textContent = '--:--:--'; }
 
     // If we have a recording, save to temp and load into analysis mode
     if (recordingBlob) {
@@ -4102,24 +3800,16 @@ class App {
 
   _toggleLiveRecord() {
     if (!this._liveCapture || !this._liveCapture.isCapturing) return;
-    const btn = document.getElementById('btn-live-record');
 
     if (this._liveCapture.isRecording) {
       this._liveRecordingBlob = this._liveCapture.stopRecording();
       this.spectrogram.stopRecordingRegion();
-      btn.classList.remove('recording');
-      btn.id = 'btn-live-record';
-      btn.innerHTML = '&#x23FA; Rec';
       if (this._liveRecordingBlob) {
-        document.getElementById('btn-live-save').style.display = '';
-        this._setStatus('Recording ready — click Stop Live to load for playback, or Save WAV to export');
+        this._setStatus('Recording ready — click Live again to load it for playback, or Save recording to export');
       }
     } else {
       this._liveCapture.startRecording();
       this.spectrogram.startRecordingRegion();
-      btn.classList.add('recording');
-      btn.innerHTML = '&#x23F9; Stop Rec';
-      document.getElementById('btn-live-save').style.display = 'none';
       this._liveRecordingBlob = null;
     }
   }
@@ -4150,7 +3840,8 @@ class App {
     const now = new Date();
     const wallText = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
 
-    status.textContent = `${sr} Hz | ${this._formatTime(totalSec)}${rec ? ' | REC' : ''} | ${wallText}`;
+    status.textContent = `Live input, ${sr} Hz${rec ? ' — recording' : ''}`;
+    this.currentTimeDisplay.textContent = this._formatTime(totalSec);
 
     this.fileInfoDisplay.textContent = `Live ${sr} Hz`;
     // Show wall clock in the wall-time display
@@ -4186,15 +3877,6 @@ class App {
     this._applyColumnVisibility();
     this._buildColumnsDropdown();
 
-    document.getElementById('btn-browse').addEventListener('click', () => {
-      if (this._browserPanel.classList.contains('open')) {
-        this._closeBrowser();
-      } else if (this._browserPath) {
-        this._backToBrowser();
-      } else {
-        this._enterBrowser();
-      }
-    });
     document.getElementById('browser-up').addEventListener('click', () => this._browserGoUp());
     document.getElementById('browser-refresh').addEventListener('click', () => this._browserRefresh());
     document.getElementById('browser-close').addEventListener('click', () => this._closeBrowser());

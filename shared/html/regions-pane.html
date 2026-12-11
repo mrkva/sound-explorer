@@ -1,0 +1,11 @@
+<!-- Regions tab (annotations in the code and the file formats). shared/js/regions.js fills the list. -->
+<div class="sidebar-pane active" data-tab="annotations">
+  <div class="pane-actions">
+    <button id="btn-add-annotation" data-cmd="annotations.add">Add region</button>
+    <button id="btn-export-all-wavs" data-cmd="annotations.exportAll">Export all</button>
+    <button id="btn-export-annotations" data-cmd="annotations.save">Save list</button>
+    <button id="btn-load-annotations" data-cmd="annotations.load">Load list</button>
+  </div>
+  <div class="sidebar-body" id="annotations-list"></div>
+  <input type="file" id="annotations-import-input" accept=".json" data-only="web" hidden>
+</div>

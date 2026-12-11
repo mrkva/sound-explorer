@@ -9,6 +9,12 @@
 // Detect available CPU cores for worker pool sizing
 const NUM_WORKERS = Math.min(navigator.hardwareConcurrency || 4, 8);
 
+// Plot geometry: the frequency axis takes AXIS_W on the left (it lines up with
+// the gutter of the ruler, lanes and navigator: --gut in shell.css). The time
+// axis is the ruler above the canvas, so nothing is reserved at the bottom.
+const AXIS_W = 50;
+const AXIS_H = 0;
+
 export class SpectrogramRenderer {
   constructor(canvas, options = {}) {
     this.canvas = canvas;
@@ -104,7 +110,6 @@ export class SpectrogramRenderer {
     this._initRenderWorker();
 
     this._setupInteraction();
-    this._setupScrollbar();
   }
 
   _refreshThemeColors() {
@@ -164,7 +169,7 @@ export class SpectrogramRenderer {
 
     try {
       const viewDuration = this.viewEnd - this.viewStart;
-      const canvasWidth = this.canvas.width - 60;
+      const canvasWidth = this.canvas.width - AXIS_W;
 
       // Target: ~2 FFT frames per pixel, capped to keep computation fast
       const targetFrames = Math.max(1, Math.min(canvasWidth * 2, 4000));
@@ -838,8 +843,8 @@ export class SpectrogramRenderer {
    */
   async _renderSpectrogram(data) {
     const { width, height } = this.canvas;
-    const spectWidth = width - 60;
-    const spectHeight = height - 40;
+    const spectWidth = width - AXIS_W;
+    const spectHeight = height - AXIS_H;
 
     if (spectWidth <= 0 || spectHeight <= 0) return;
 
@@ -888,8 +893,8 @@ export class SpectrogramRenderer {
    */
   _renderSpectrogramMainThread(data) {
     const { width, height } = this.canvas;
-    const spectWidth = width - 60;
-    const spectHeight = height - 40;
+    const spectWidth = width - AXIS_W;
+    const spectHeight = height - AXIS_H;
     if (spectWidth <= 0 || spectHeight <= 0) return;
 
     const { frames, freqBins, numFrames } = data;
@@ -964,8 +969,8 @@ export class SpectrogramRenderer {
    */
   async _renderSplitSpectrogram(dataA, dataB) {
     const { width, height } = this.canvas;
-    const spectWidth = width - 60;
-    const spectHeight = height - 40;
+    const spectWidth = width - AXIS_W;
+    const spectHeight = height - AXIS_H;
     if (spectWidth <= 0 || spectHeight <= 0) return;
 
     const dividerHeight = 2;
@@ -1123,7 +1128,7 @@ export class SpectrogramRenderer {
 
     // Split view channel labels
     if (this.splitChannels && this._spectBitmap) {
-      const spectHeight = height - 40;
+      const spectHeight = height - AXIS_H;
       const halfHeight = Math.floor((spectHeight - 2) / 2);
       const channelLabels = ['L', 'R', 'C', 'LFE', 'Ls', 'Rs', 'Lb', 'Rb'];
       const labelA = (this.splitChannels[0] < channelLabels.length)
@@ -1133,7 +1138,7 @@ export class SpectrogramRenderer {
         ? `Ch ${this.splitChannels[1] + 1} (${channelLabels[this.splitChannels[1]]})`
         : `Ch ${this.splitChannels[1] + 1}`;
 
-      this.ctx.font = '10px monospace';
+      this.ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
       this.ctx.textAlign = 'left';
       // Label A (top)
       this.ctx.fillStyle = t.labelBg;
@@ -1148,34 +1153,30 @@ export class SpectrogramRenderer {
       this.ctx.fillText(labelB, 55, yB + 13);
     }
 
-    // Time axis
-    this._drawTimeAxis(width, height);
-
     // File boundaries
     this._drawFileBoundaries(width, height);
 
-    // Annotation regions on spectrogram + markers on timeline
+    // Regions as a tint on the spectrogram (their names are in the Regions lane)
     this._drawAnnotationRegions(width, height);
-    this._drawAnnotationMarkers(width, height);
 
     // Selection highlight
     if (this.selectionStart !== null && this.selectionEnd !== null) {
       const selStart = Math.max(this.selectionStart, this.viewStart);
       const selEnd = Math.min(this.selectionEnd, this.viewEnd);
       if (selStart < selEnd) {
-        const spectWidth = width - 60;
+        const spectWidth = width - AXIS_W;
         const viewDuration = this.viewEnd - this.viewStart;
         const x1 = 50 + ((selStart - this.viewStart) / viewDuration) * spectWidth;
         const x2 = 50 + ((selEnd - this.viewStart) / viewDuration) * spectWidth;
         this.ctx.fillStyle = t.selection;
-        this.ctx.fillRect(x1, 0, x2 - x1, height - 40);
+        this.ctx.fillRect(x1, 0, x2 - x1, height - AXIS_H);
         // Selection edges
         this.ctx.strokeStyle = t.selectionStroke;
         this.ctx.lineWidth = 1;
         this.ctx.setLineDash([3, 3]);
         this.ctx.beginPath();
-        this.ctx.moveTo(x1, 0); this.ctx.lineTo(x1, height - 40);
-        this.ctx.moveTo(x2, 0); this.ctx.lineTo(x2, height - 40);
+        this.ctx.moveTo(x1, 0); this.ctx.lineTo(x1, height - AXIS_H);
+        this.ctx.moveTo(x2, 0); this.ctx.lineTo(x2, height - AXIS_H);
         this.ctx.stroke();
         this.ctx.setLineDash([]);
       }
@@ -1183,8 +1184,8 @@ export class SpectrogramRenderer {
 
     // Crosshair cursor
     if (this._hoverX !== null && this._hoverY !== null &&
-        this._hoverX >= 50 && this._hoverX <= width - 10 &&
-        this._hoverY >= 0 && this._hoverY < height - 40) {
+        this._hoverX >= 50 && this._hoverX <= width &&
+        this._hoverY >= 0 && this._hoverY < height - AXIS_H) {
       const isDark = t.canvasBg === '#1a1a1a' || t.canvasBg === '#000000' || t.canvasBg === '#111111';
       const lineColor = isDark ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.35)';
       const labelBg = isDark ? 'rgba(0,0,0,0.7)' : 'rgba(255,255,255,0.8)';
@@ -1198,19 +1199,19 @@ export class SpectrogramRenderer {
       // Vertical line (time)
       this.ctx.beginPath();
       this.ctx.moveTo(this._hoverX, 0);
-      this.ctx.lineTo(this._hoverX, height - 40);
+      this.ctx.lineTo(this._hoverX, height - AXIS_H);
       this.ctx.stroke();
 
       // Horizontal line (frequency)
       this.ctx.beginPath();
       this.ctx.moveTo(50, this._hoverY);
-      this.ctx.lineTo(width - 10, this._hoverY);
+      this.ctx.lineTo(width, this._hoverY);
       this.ctx.stroke();
 
       this.ctx.setLineDash([]);
 
       // Labels
-      this.ctx.font = '10px monospace';
+      this.ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
       const hoverTime = this.canvasXToTime(this._hoverX);
       const hoverFreq = this.canvasYToFreq(this._hoverY);
 
@@ -1218,12 +1219,12 @@ export class SpectrogramRenderer {
       if (hoverTime >= this.viewStart && hoverTime <= this.viewEnd) {
         const timeStr = this._formatDuration(hoverTime);
         const tw = this.ctx.measureText(timeStr).width + 6;
-        const tx = Math.min(this._hoverX - tw / 2, width - 10 - tw);
+        const tx = Math.min(this._hoverX - tw / 2, width - tw);
         this.ctx.fillStyle = labelBg;
-        this.ctx.fillRect(Math.max(50, tx), height - 39, tw, 14);
+        this.ctx.fillRect(Math.max(50, tx), height - 18, tw, 14);
         this.ctx.fillStyle = labelColor;
         this.ctx.textAlign = 'center';
-        this.ctx.fillText(timeStr, Math.max(50 + tw / 2, this._hoverX), height - 28);
+        this.ctx.fillText(timeStr, Math.max(50 + tw / 2, this._hoverX), height - 7);
       }
 
       // Frequency label at left edge
@@ -1241,23 +1242,15 @@ export class SpectrogramRenderer {
 
     // Playback cursor
     if (cursorTime !== null && cursorTime !== undefined && cursorTime >= this.viewStart && cursorTime <= this.viewEnd) {
-      const spectWidth = width - 60;
+      const spectWidth = width - AXIS_W;
       const x = 50 + ((cursorTime - this.viewStart) / (this.viewEnd - this.viewStart)) * spectWidth;
       const cursorColor = this._getCursorColor();
       this.ctx.strokeStyle = cursorColor;
       this.ctx.lineWidth = 2;
       this.ctx.beginPath();
       this.ctx.moveTo(x, 0);
-      this.ctx.lineTo(x, height - 40);
+      this.ctx.lineTo(x, height - AXIS_H);
       this.ctx.stroke();
-      // Small triangle marker at bottom
-      this.ctx.fillStyle = cursorColor;
-      this.ctx.beginPath();
-      this.ctx.moveTo(x, height - 40);
-      this.ctx.lineTo(x - 4, height - 34);
-      this.ctx.lineTo(x + 4, height - 34);
-      this.ctx.closePath();
-      this.ctx.fill();
     }
 
     // Recording regions overlay (live mode only)
@@ -1271,7 +1264,7 @@ export class SpectrogramRenderer {
     if (!this._liveRecordRegions || this._liveRecordRegions.length === 0) return;
     if (!this._liveSamplesPerCol || !this._liveTotalCols) return;
 
-    const plotH = height - 40;
+    const plotH = height - AXIS_H;
     const w = this._liveW;
     const sampleToX = (s) => 50 + (s / this._liveSamplesPerCol) - this._liveTotalCols + w;
 
@@ -1283,7 +1276,7 @@ export class SpectrogramRenderer {
         : (this._liveCapture ? this._liveCapture.totalSamples : region.startSample);
       const x2 = sampleToX(endSample);
       const rx1 = Math.max(50, x1);
-      const rx2 = Math.min(width - 10, x2);
+      const rx2 = Math.min(width, x2);
       if (rx2 <= rx1) continue;
       const rw = rx2 - rx1;
       const isActive = region.endSample === null;
@@ -1305,7 +1298,7 @@ export class SpectrogramRenderer {
       }
 
       // End edge line
-      if (x2 >= 50 && x2 <= width - 10) {
+      if (x2 >= 50 && x2 <= width) {
         ctx.strokeStyle = 'rgba(220, 40, 40, 0.6)';
         ctx.lineWidth = 1;
         ctx.setLineDash(isActive ? [] : [4, 4]);
@@ -1320,7 +1313,7 @@ export class SpectrogramRenderer {
       const labelX = Math.max(50 + 4, x1 + 4);
       if (labelX < rx2 - 20) {
         const label = isActive ? '\u25CF REC' : 'REC';
-        ctx.font = 'bold 11px monospace';
+        ctx.font = 'bold 11px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
         const tw = ctx.measureText(label).width;
         ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
         ctx.fillRect(labelX - 2, 5, tw + 4, 14);
@@ -1334,8 +1327,8 @@ export class SpectrogramRenderer {
   _drawFileBoundaries(canvasWidth, canvasHeight) {
     if (!this.session || this.session.files.length <= 1) return;
 
-    const spectWidth = canvasWidth - 60;
-    const spectHeight = canvasHeight - 40;
+    const spectWidth = canvasWidth - AXIS_W;
+    const spectHeight = canvasHeight - AXIS_H;
     const viewDuration = this.viewEnd - this.viewStart;
 
     this.ctx.strokeStyle = this._theme.fileBoundary;
@@ -1349,58 +1342,17 @@ export class SpectrogramRenderer {
         this.ctx.moveTo(x, 0);
         this.ctx.lineTo(x, spectHeight);
         this.ctx.stroke();
-
-        // File label
-        this.ctx.fillStyle = this._theme.fileLabel;
-        this.ctx.font = '9px monospace';
-        this.ctx.textAlign = 'left';
-        this.ctx.fillText(file.fileName, x + 3, 12);
       }
     }
     this.ctx.setLineDash([]);
   }
 
-  _drawAnnotationMarkers(canvasWidth, canvasHeight) {
-    if (this.annotations.length === 0) return;
-
-    const spectWidth = canvasWidth - 60;
-    const axisY = canvasHeight - 40;
-    const viewDuration = this.viewEnd - this.viewStart;
-
-    for (const ann of this.annotations) {
-      // Check if annotation overlaps the view
-      if (ann.sessionEnd < this.viewStart || ann.sessionStart > this.viewEnd) continue;
-
-      const x1 = 50 + Math.max(0, ((ann.sessionStart - this.viewStart) / viewDuration) * spectWidth);
-      const x2 = 50 + Math.min(spectWidth, ((ann.sessionEnd - this.viewStart) / viewDuration) * spectWidth);
-      const barW = Math.max(3, x2 - x1);
-
-      // Draw a small colored bar in the time axis area
-      this.ctx.fillStyle = this._theme.orange + '99';
-      this.ctx.fillRect(x1, axisY - 4, barW, 4);
-
-      // Draw label if there's room
-      if (barW > 20) {
-        this.ctx.fillStyle = this._theme.orange + 'dd';
-        this.ctx.font = '9px sans-serif';
-        this.ctx.textAlign = 'left';
-        const labelX = x1 + 2;
-        const maxW = barW - 4;
-        this.ctx.save();
-        this.ctx.beginPath();
-        this.ctx.rect(x1, axisY - 18, barW, 14);
-        this.ctx.clip();
-        this.ctx.fillText(ann.note, labelX, axisY - 7);
-        this.ctx.restore();
-      }
-    }
-  }
-
   _drawAnnotationRegions(canvasWidth, canvasHeight) {
     if (this.annotations.length === 0) return;
 
-    const spectWidth = canvasWidth - 60;
-    const spectHeight = canvasHeight - 40;
+    const t = this._theme;
+    const spectWidth = canvasWidth - AXIS_W;
+    const spectHeight = canvasHeight - AXIS_H;
     const viewDuration = this.viewEnd - this.viewStart;
 
     // Assign colors to annotations for visual distinction
@@ -1447,69 +1399,18 @@ export class SpectrogramRenderer {
       this.ctx.stroke();
       this.ctx.setLineDash([]);
     }
-
-    // Draw labels - stack overlapping ones vertically
-    // Sort by start position for consistent label stacking
-    visibleAnns.sort((a, b) => a.x1 - b.x1);
-
-    const labelHeight = 16;
-    const usedSlots = []; // [{x1, x2, row}] to detect overlap
-
-    for (const { ann, x1, x2, colorIdx } of visibleAnns) {
-      const [r, g, b] = colors[colorIdx];
-
-      // Find a row that doesn't overlap with existing labels
-      let row = 0;
-      for (let attempt = 0; attempt < 8; attempt++) {
-        const conflict = usedSlots.some(s =>
-          s.row === attempt && !(x2 < s.x1 || x1 > s.x2)
-        );
-        if (!conflict) { row = attempt; break; }
-        row = attempt + 1;
-      }
-
-      usedSlots.push({ x1, x2, row });
-
-      const labelY = 4 + row * (labelHeight + 2);
-      if (labelY + labelHeight > spectHeight) continue; // Skip if too many stacked
-
-      // Label background
-      const label = ann.note;
-      this.ctx.font = '10px sans-serif';
-      const textW = Math.min(this.ctx.measureText(label).width + 8, x2 - x1);
-
-      this.ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.7)`;
-      const bw = Math.max(textW, 20);
-      if (this.ctx.roundRect) {
-        this.ctx.beginPath();
-        this.ctx.roundRect(x1, labelY, bw, labelHeight, 2);
-        this.ctx.fill();
-      } else {
-        this.ctx.fillRect(x1, labelY, bw, labelHeight);
-      }
-
-      // Label text
-      this.ctx.fillStyle = t.labelText;
-      this.ctx.textAlign = 'left';
-      this.ctx.save();
-      this.ctx.beginPath();
-      this.ctx.rect(x1, labelY, bw - 2, labelHeight);
-      this.ctx.clip();
-      this.ctx.fillText(label, x1 + 3, labelY + 12);
-      this.ctx.restore();
-    }
   }
 
   _drawFrequencyAxis(canvasHeight) {
     this.ctx.fillStyle = this._theme.canvasBg;
     this.ctx.fillRect(0, 0, 50, canvasHeight);
     this.ctx.fillStyle = this._theme.axisText;
-    this.ctx.font = '9px monospace';
+    this.ctx.font = '9px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     this.ctx.textAlign = 'right';
     this.ctx.strokeStyle = this._theme.axisGrid;
     this.ctx.lineWidth = 1;
 
-    const spectHeight = canvasHeight - 40;
+    const spectHeight = canvasHeight - AXIS_H;
 
     if (this.logFrequency) {
       const logMin = Math.log(Math.max(this.minFreq, 20));
@@ -1525,7 +1426,7 @@ export class SpectrogramRenderer {
         if (isMajor) {
           let label = freq >= 1000 ? (freq / 1000).toFixed(freq >= 10000 ? 0 : 1) + 'k' : freq.toString();
           this.ctx.fillStyle = this._theme.axisText;
-          this.ctx.fillText(label, 44, y + 3);
+          this.ctx.fillText(label, 44, Math.max(9, Math.min(spectHeight - 3, y + 3)));
           // Tick mark
           this.ctx.beginPath();
           this.ctx.moveTo(48, y);
@@ -1569,7 +1470,7 @@ export class SpectrogramRenderer {
             label = Math.round(freq).toString();
           }
           this.ctx.fillStyle = this._theme.axisText;
-          this.ctx.fillText(label, 44, y + 3);
+          this.ctx.fillText(label, 44, Math.max(9, Math.min(spectHeight - 3, y + 3)));
           this.ctx.beginPath();
           this.ctx.moveTo(48, y);
           this.ctx.lineTo(50, y);
@@ -1580,74 +1481,6 @@ export class SpectrogramRenderer {
           this.ctx.moveTo(49, y);
           this.ctx.lineTo(50, y);
           this.ctx.stroke();
-        }
-      }
-    }
-  }
-
-  _drawTimeAxis(canvasWidth, canvasHeight) {
-    const axisY = canvasHeight - 40;
-    const th = this._theme;
-    this.ctx.fillStyle = th.canvasBg;
-    this.ctx.fillRect(0, axisY, canvasWidth, 40);
-    this.ctx.fillStyle = th.axisText;
-    this.ctx.font = '11px monospace';
-    this.ctx.textAlign = 'center';
-
-    const viewDuration = this.viewEnd - this.viewStart;
-    const spectWidth = canvasWidth - 60;
-
-    if (this._liveCapture) {
-      // Live mode: fixed pixel-position ticks (no drift).
-      // Labels show negative seconds from "now" (right edge).
-      const numTicks = Math.max(2, Math.floor(spectWidth / 100));
-      for (let i = 0; i <= numTicks; i++) {
-        const frac = i / numTicks;
-        const t = this.viewStart + frac * viewDuration;
-        const x = 50 + frac * spectWidth;
-
-        this.ctx.strokeStyle = th.tick;
-        this.ctx.beginPath();
-        this.ctx.moveTo(x, axisY);
-        this.ctx.lineTo(x, axisY + 5);
-        this.ctx.stroke();
-
-        const secsFromNow = t - this.totalDuration;
-        const label = secsFromNow >= -0.05 ? '0s' : secsFromNow.toFixed(1) + 's';
-        this.ctx.fillStyle = th.axisText;
-        this.ctx.fillText(label, x, axisY + 20);
-      }
-    } else {
-      const targetTicks = 10;
-      const rawInterval = viewDuration / targetTicks;
-      const niceIntervals = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600];
-      const interval = niceIntervals.find(i => i >= rawInterval) || 3600;
-
-      const startTick = Math.ceil(this.viewStart / interval) * interval;
-      const hasWallClock = this.session && this.session.sessionStartTime !== null;
-
-      for (let t = startTick; t <= this.viewEnd; t += interval) {
-        const x = 50 + ((t - this.viewStart) / viewDuration) * spectWidth;
-
-        this.ctx.strokeStyle = th.tick;
-        this.ctx.beginPath();
-        this.ctx.moveTo(x, axisY);
-        this.ctx.lineTo(x, axisY + 5);
-        this.ctx.stroke();
-
-        if (hasWallClock) {
-          const wallSec = this.session.toWallClock(t);
-          if (wallSec !== null) {
-            this.ctx.fillStyle = th.wallTime;
-            this.ctx.fillText(this._formatWallTime(wallSec), x, axisY + 18);
-          }
-          this.ctx.fillStyle = th.dimText;
-          this.ctx.font = '9px monospace';
-          this.ctx.fillText(this._formatDuration(t), x, axisY + 32);
-          this.ctx.font = '11px monospace';
-        } else {
-          this.ctx.fillStyle = th.axisText;
-          this.ctx.fillText(this._formatDuration(t), x, axisY + 20);
         }
       }
     }
@@ -1754,7 +1587,6 @@ export class SpectrogramRenderer {
     this.viewStart = start;
     this.viewEnd = end;
     this.draw();
-    this._updateScrollbar();
     if (this.onViewChange) this.onViewChange(this.viewStart, this.viewEnd);
   }
 
@@ -1768,13 +1600,13 @@ export class SpectrogramRenderer {
   }
 
   canvasXToTime(x) {
-    const spectWidth = this.canvas.width - 60;
+    const spectWidth = this.canvas.width - AXIS_W;
     const ratio = (x - 50) / spectWidth;
     return this.viewStart + ratio * (this.viewEnd - this.viewStart);
   }
 
   canvasYToFreq(y) {
-    const spectHeight = this.canvas.height - 40;
+    const spectHeight = this.canvas.height - AXIS_H;
     if (y < 0 || y >= spectHeight) return null;
     const ratio = 1 - (y / spectHeight); // 0=minFreq, 1=maxFreq
 
@@ -1800,121 +1632,17 @@ export class SpectrogramRenderer {
     }
   }
 
-  _setupScrollbar() {
-    this._scrollbar = document.getElementById('time-scrollbar');
-    this._scrollThumb = document.getElementById('time-scrollbar-thumb');
-    if (!this._scrollbar || !this._scrollThumb) return;
-
-    let isDragging = false;
-    let dragStartX = 0;
-    let dragStartLeft = 0;
-
-    this._scrollThumb.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      isDragging = true;
-      dragStartX = e.clientX;
-      dragStartLeft = this._scrollThumb.offsetLeft;
-      document.body.style.cursor = 'grabbing';
-    });
-
-    window.addEventListener('mousemove', (e) => {
-      if (!isDragging) return;
-      const trackWidth = this._scrollbar.clientWidth;
-      const thumbWidth = this._scrollThumb.offsetWidth;
-      const maxLeft = trackWidth - thumbWidth;
-      const dx = e.clientX - dragStartX;
-      const newLeft = Math.max(0, Math.min(maxLeft, dragStartLeft + dx));
-      const ratio = maxLeft > 0 ? newLeft / maxLeft : 0;
-      const viewDuration = this.viewEnd - this.viewStart;
-      const range = this.trimEnd != null ? (this.trimEnd - this.trimStart) : this.totalDuration;
-      const rangeStart = this.trimStart != null ? this.trimStart : 0;
-      const newStart = rangeStart + ratio * (range - viewDuration);
-      this.setView(newStart, newStart + viewDuration);
-      clearTimeout(this._scrollComputeTimeout);
-      this._scrollComputeTimeout = setTimeout(() => this.computeVisible(), 150);
-    });
-
-    window.addEventListener('mouseup', () => {
-      if (isDragging) {
-        isDragging = false;
-        document.body.style.cursor = '';
-      }
-    });
-
-    // Click on track to jump
-    this._scrollbar.addEventListener('mousedown', (e) => {
-      if (e.target === this._scrollThumb) return;
-      const rect = this._scrollbar.getBoundingClientRect();
-      const clickX = e.clientX - rect.left;
-      const trackWidth = this._scrollbar.clientWidth;
-      const viewDuration = this.viewEnd - this.viewStart;
-      const range = this.trimEnd != null ? (this.trimEnd - this.trimStart) : this.totalDuration;
-      const rangeStart = this.trimStart != null ? this.trimStart : 0;
-      const thumbWidth = (viewDuration / range) * trackWidth;
-      const maxLeft = trackWidth - thumbWidth;
-      const newLeft = Math.max(0, Math.min(maxLeft, clickX - thumbWidth / 2));
-      const ratio = maxLeft > 0 ? newLeft / maxLeft : 0;
-      const newStart = rangeStart + ratio * (range - viewDuration);
-      this.setView(newStart, newStart + viewDuration);
-      clearTimeout(this._scrollComputeTimeout);
-      this._scrollComputeTimeout = setTimeout(() => this.computeVisible(), 150);
-    });
-  }
-
-  _updateScrollbar() {
-    if (!this._scrollbar || !this._scrollThumb) return;
-    const trackWidth = this._scrollbar.clientWidth;
-    const viewDuration = this.viewEnd - this.viewStart;
-    const range = this.trimEnd != null ? (this.trimEnd - this.trimStart) : this.totalDuration;
-    const rangeStart = this.trimStart != null ? this.trimStart : 0;
-    const thumbRatio = Math.min(1, viewDuration / range);
-    const thumbWidth = Math.max(30, thumbRatio * trackWidth);
-    const maxLeft = trackWidth - thumbWidth;
-    const scrollableRange = range - viewDuration;
-    const posRatio = scrollableRange > 0 ? (this.viewStart - rangeStart) / scrollableRange : 0;
-    this._scrollThumb.style.width = thumbWidth + 'px';
-    this._scrollThumb.style.left = (posRatio * maxLeft) + 'px';
-    // Hide scrollbar when viewing full duration
-    this._scrollbar.style.display = thumbRatio >= 0.99 ? 'none' : 'block';
-  }
-
-  // --- Waveform overview / minimap ---
-
   setOverviewCanvas(canvas) {
     this._overviewCanvas = canvas;
     this._overviewCtx = canvas.getContext('2d');
     this._overviewData = null;
     this._overviewDragging = false;
 
-    canvas.addEventListener('mousedown', (e) => {
-      this._overviewDragging = true;
-      this._overviewNavigate(e.offsetX);
-    });
-    canvas.addEventListener('mousemove', (e) => {
-      if (this._overviewDragging) this._overviewNavigate(e.offsetX);
-    });
-    canvas.addEventListener('mouseup', () => { this._overviewDragging = false; });
-    canvas.addEventListener('mouseleave', () => { this._overviewDragging = false; });
-
     new ResizeObserver(() => {
       canvas.width = Math.floor(canvas.clientWidth);
-      canvas.height = 30;
+      canvas.height = Math.max(1, Math.floor(canvas.clientHeight));
       if (this._overviewData) this._drawOverview();
     }).observe(canvas);
-  }
-
-  _overviewNavigate(x) {
-    if (!this._overviewCanvas || !this.session) return;
-    const frac = x / this._overviewCanvas.width;
-    const centerTime = frac * this.totalDuration;
-    const viewDuration = this.viewEnd - this.viewStart;
-    let newStart = centerTime - viewDuration / 2;
-    let newEnd = newStart + viewDuration;
-    if (newStart < 0) { newEnd -= newStart; newStart = 0; }
-    if (newEnd > this.totalDuration) { newStart -= (newEnd - this.totalDuration); newEnd = this.totalDuration; }
-    this.setView(Math.max(0, newStart), newEnd);
-    clearTimeout(this._overviewComputeTimeout);
-    this._overviewComputeTimeout = setTimeout(() => this.computeVisible(), 150);
   }
 
   async computeOverview() {
@@ -1966,7 +1694,7 @@ export class SpectrogramRenderer {
     this._overviewData = data;
     this._overviewCanvas.classList.add('visible');
     this._overviewCanvas.width = Math.floor(this._overviewCanvas.clientWidth);
-    this._overviewCanvas.height = 30;
+    this._overviewCanvas.height = Math.max(1, Math.floor(this._overviewCanvas.clientHeight));
     this._drawOverview();
   }
 
@@ -1980,8 +1708,7 @@ export class SpectrogramRenderer {
     // Clear
     const t = this._theme;
     const isDark = t.canvasBg === '#1a1a1a' || t.canvasBg === '#000000' || t.canvasBg === '#111111';
-    ctx.fillStyle = isDark ? '#111' : '#d8d8d8';
-    ctx.fillRect(0, 0, w, h);
+    ctx.clearRect(0, 0, w, h);
 
     // Draw waveform (mirrored)
     ctx.fillStyle = isDark ? '#555' : '#888';
@@ -1994,16 +1721,7 @@ export class SpectrogramRenderer {
       ctx.fillRect(x, mid - amp, Math.max(1, Math.ceil(scale)), amp * 2);
     }
 
-    // Viewport indicator
     if (this.totalDuration > 0) {
-      const vx1 = (this.viewStart / this.totalDuration) * w;
-      const vx2 = (this.viewEnd / this.totalDuration) * w;
-      ctx.fillStyle = isDark ? 'rgba(90,159,212,0.25)' : 'rgba(58,122,191,0.2)';
-      ctx.fillRect(vx1, 0, vx2 - vx1, h);
-      ctx.strokeStyle = isDark ? 'rgba(90,159,212,0.6)' : 'rgba(58,122,191,0.5)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(vx1, 0, vx2 - vx1, h);
-
       // Dim outside trim bounds
       if (this.trimStart != null && this.trimEnd != null) {
         const tx1 = (this.trimStart / this.totalDuration) * w;
@@ -2092,7 +1810,7 @@ export class SpectrogramRenderer {
         this.draw();
       } else if (this.isDragging) {
         const dx = e.offsetX - this.dragStartX;
-        const spectWidth = this.canvas.width - 60;
+        const spectWidth = this.canvas.width - AXIS_W;
         const timeDelta = -(dx / spectWidth) * (this.viewEnd - this.viewStart);
         const duration = this.viewEnd - this.viewStart;
         const newStart = this.dragStartViewStart + timeDelta;
@@ -2234,8 +1952,8 @@ export class SpectrogramRenderer {
       this.viewStart = Math.max(0, totalDur - viewSec);
     }
 
-    const w = this.canvas.width - 60;
-    const h = this.canvas.height - 40;
+    const w = this.canvas.width - AXIS_W;
+    const h = this.canvas.height - AXIS_H;
 
     if (w > 0 && h > 0 && total > this.fftSize) {
       const viewSamples = Math.floor(viewSec * sr);
