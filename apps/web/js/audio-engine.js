@@ -23,19 +23,29 @@ export class AudioEngine {
     this.sourceNode = null;
     this._sourceConnected = false;
 
+    // First file of the session — the reference for sample rate and channels
     this.wavInfo = null;
+    // The session being played: files laid end to end, in timeline order.
+    // offset = where the file starts on the session timeline, in sample frames.
+    this._files = [];          // [{ wavInfo, offset }]
+    this._totalSamples = 0;    // sample frames in the whole session
+    this._playableSamples = 0; // sample frames the playback blob covers
+    this._formatWarning = null;
+    this._lengthWarning = null;
+    // Most PCM data a playback blob may hold: the WAV header's 32-bit size field
+    this._maxBlobDataBytes = 0xFFFFFFFF - 36;
     this.blobUrl = null;
     this._currentRate = 1;
     // The duration of the blob in seconds (may differ from original due to sample rate trick)
     this._blobDuration = 0;
-    // Ratio to convert blob time <-> original file time
+    // Ratio to convert blob time <-> session time
     this._timeScale = 1;
 
     this.isPlaying = false;
     this.playbackRate = 1;
     this.gainDb = 0;
 
-    // Loop (in original file seconds)
+    // Loop (in session seconds)
     this.loopStart = null;
     this.loopEnd = null;
     this._loopRAF = null;
@@ -136,8 +146,15 @@ export class AudioEngine {
     this._sourceConnected = true;
   }
 
-  async loadFile(wavInfo) {
-    this.wavInfo = wavInfo;
+  /**
+   * Load a session for playback: one parsed WAV, or several that are played
+   * end to end in the order given (the spectrogram's timeline order, with no
+   * silence inserted for wall-clock gaps).
+   * @param {object|object[]} wavInfos
+   */
+  async loadFile(wavInfos) {
+    this._setSession(Array.isArray(wavInfos) ? wavInfos : [wavInfos]);
+    const wavInfo = this.wavInfo;
     this.stop();
     this._currentRate = -1; // force rebuild
     this.playbackRate = 1;  // reset speed to native on new file
@@ -152,7 +169,69 @@ export class AudioEngine {
   }
 
   /**
-   * Build a playback blob for the given speed.
+   * Lay the session's files out on one timeline. Sample rate and channel count
+   * are baked into the single playback blob, so files that differ in either
+   * cannot be joined: playback then covers the first file only and
+   * sessionWarning says so. Bit depth may differ — every file is decoded with
+   * its own format.
+   */
+  _setSession(wavInfos) {
+    const first = wavInfos[0];
+    let files = wavInfos;
+    this._formatWarning = null;
+    this._lengthWarning = null;
+
+    const odd = wavInfos.find(f => f.sampleRate !== first.sampleRate || f.channels !== first.channels);
+    if (odd) {
+      files = [first];
+      this._formatWarning =
+        `Playback covers only ${first.fileName || 'the first file'}: ` +
+        `${odd.fileName || 'another file'} has a different sample rate or channel count`;
+      console.warn(this._formatWarning);
+    }
+
+    this.wavInfo = first;
+    this._files = [];
+    let offset = 0;
+    for (const f of files) {
+      this._files.push({ wavInfo: f, offset });
+      offset += f.totalSamples;
+    }
+    this._totalSamples = offset;
+    this._playableSamples = offset;
+  }
+
+  /**
+   * Anything that makes playback cover less than the loaded session, as a
+   * message for the status bar — or null.
+   */
+  get sessionWarning() {
+    return [this._formatWarning, this._lengthWarning].filter(Boolean).join('  |  ') || null;
+  }
+
+  /**
+   * Split a session sample range into one read per source file.
+   * outOffset = where the read lands inside the requested range.
+   */
+  _segmentsForRange(startSample, endSample) {
+    const segments = [];
+    for (const f of this._files) {
+      const fileEnd = f.offset + f.wavInfo.totalSamples;
+      if (startSample >= fileEnd || endSample <= f.offset) continue;
+      const from = Math.max(startSample, f.offset);
+      const to = Math.min(endSample, fileEnd);
+      segments.push({
+        wavInfo: f.wavInfo,
+        startSample: from - f.offset,
+        numSamples: to - from,
+        outOffset: from - startSample
+      });
+    }
+    return segments;
+  }
+
+  /**
+   * Build a playback blob of the whole session for the given speed.
    *
    * Strategy:
    * - Compute effectiveSR = originalSR * rate (what the audio should "sound like")
@@ -251,24 +330,37 @@ export class AudioEngine {
     const wavInfo = this.wavInfo;
     const origSR = wavInfo.sampleRate;
     const effectiveSR = origSR * rate;
+    const outChannels = wavInfo.channels;
+    const outBytesPerSample = 2; // always 16-bit output
+    const outBlockAlign = outChannels * outBytesPerSample;
 
-    let decimFactor, headerSR, outSamples;
+    let decimFactor, headerSR;
 
     if (effectiveSR <= 48000) {
       // No decimation needed — all samples, header claims lower rate
       decimFactor = 1;
       headerSR = Math.max(8000, Math.round(effectiveSR)); // min 8kHz for browser compat
-      outSamples = wavInfo.totalSamples;
     } else {
       // Decimate to get under 48kHz
       decimFactor = Math.ceil(effectiveSR / 48000);
       headerSR = Math.round(effectiveSR / decimFactor);
-      outSamples = Math.floor(wavInfo.totalSamples / decimFactor);
     }
 
-    const outChannels = wavInfo.channels;
-    const outBytesPerSample = 2; // always 16-bit output
-    const outBlockAlign = outChannels * outBytesPerSample;
+    // A WAV cannot describe more than 4 GB of PCM. A session that would need
+    // more at this speed plays up to that point instead of wrapping the header.
+    const maxOutFrames = Math.floor(this._maxBlobDataBytes / outBlockAlign);
+    let totalSamples = this._totalSamples;
+    this._lengthWarning = null;
+    if (Math.floor(totalSamples / decimFactor) > maxOutFrames) {
+      totalSamples = maxOutFrames * decimFactor;
+      const sec = Math.floor(totalSamples / origSR);
+      const hms = `${Math.floor(sec / 3600)}:${String(Math.floor(sec / 60) % 60).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+      this._lengthWarning =
+        `Playback covers only the first ${hms} of the session at this speed ` +
+        '(4 GB browser playback limit) — use the desktop app to play all of it';
+      console.warn(this._lengthWarning);
+    }
+    const outSamples = Math.floor(totalSamples / decimFactor);
     const outDataSize = outSamples * outBlockAlign;
 
     // Build header
@@ -303,30 +395,42 @@ export class AudioEngine {
       }
     }
 
-    // Process in chunks, yielding between each to allow incremental GC
-    const chunkFrames = 4 * 1024 * 1024;
+    // Process the session timeline in chunks, yielding between reads to allow
+    // incremental GC. A chunk may straddle a file boundary: it is filled from
+    // every file it covers, so the filter state and the decimation phase run
+    // straight through the join. Chunks are a whole number of decimation
+    // steps for the same reason.
+    const maxChunkFrames = 4 * 1024 * 1024;
+    const chunkFrames = maxChunkFrames - (maxChunkFrames % decimFactor);
     const parts = [header];
 
-    for (let pos = 0; pos < wavInfo.totalSamples; pos += chunkFrames) {
-      const count = Math.min(chunkFrames, wavInfo.totalSamples - pos);
-      const raw = await WavParser.readSamples(wavInfo, pos, count);
-      // Yield to main thread so GC can collect previous chunk's garbage incrementally
-      await new Promise(r => setTimeout(r, 0));
-      const view = new DataView(raw);
+    for (let pos = 0; pos < totalSamples; pos += chunkFrames) {
+      const count = Math.min(chunkFrames, totalSamples - pos);
+      const segments = this._segmentsForRange(pos, pos + count);
 
       if (decimFactor === 1) {
         const outBuf = new ArrayBuffer(count * outBlockAlign);
         const outView = new DataView(outBuf);
-        let outOff = 0;
 
-        for (let i = 0; i < count; i++) {
-          const frameOff = i * wavInfo.blockAlign;
-          for (let ch = 0; ch < outChannels; ch++) {
-            const sampleOff = frameOff + ch * (wavInfo.bitsPerSample / 8);
-            const val = WavParser._readSample(view, sampleOff, wavInfo.format, wavInfo.bitsPerSample);
-            const int16 = Math.max(-32768, Math.min(32767, Math.round(val * 32767)));
-            outView.setInt16(outOff, int16, true);
-            outOff += 2;
+        for (const seg of segments) {
+          const src = seg.wavInfo;
+          const raw = await WavParser.readSamples(src, seg.startSample, seg.numSamples);
+          // Yield to main thread so GC can collect previous chunk's garbage incrementally
+          await new Promise(r => setTimeout(r, 0));
+          const view = new DataView(raw);
+          // A file shorter than its header claims leaves silence, not a shifted timeline
+          const frames = Math.min(seg.numSamples, Math.floor(raw.byteLength / src.blockAlign));
+          let outOff = seg.outOffset * outBlockAlign;
+
+          for (let i = 0; i < frames; i++) {
+            const frameOff = i * src.blockAlign;
+            for (let ch = 0; ch < outChannels; ch++) {
+              const sampleOff = frameOff + ch * (src.bitsPerSample / 8);
+              const val = WavParser._readSample(view, sampleOff, src.format, src.bitsPerSample);
+              const int16 = Math.max(-32768, Math.min(32767, Math.round(val * 32767)));
+              outView.setInt16(outOff, int16, true);
+              outOff += 2;
+            }
           }
         }
         parts.push(outBuf);
@@ -336,11 +440,20 @@ export class AudioEngine {
         for (let ch = 0; ch < outChannels; ch++) {
           channelData.push(new Float32Array(count));
         }
-        for (let i = 0; i < count; i++) {
-          const frameOff = i * wavInfo.blockAlign;
-          for (let ch = 0; ch < outChannels; ch++) {
-            const sampleOff = frameOff + ch * (wavInfo.bitsPerSample / 8);
-            channelData[ch][i] = WavParser._readSample(view, sampleOff, wavInfo.format, wavInfo.bitsPerSample);
+        for (const seg of segments) {
+          const src = seg.wavInfo;
+          const raw = await WavParser.readSamples(src, seg.startSample, seg.numSamples);
+          // Yield to main thread so GC can collect previous chunk's garbage incrementally
+          await new Promise(r => setTimeout(r, 0));
+          const view = new DataView(raw);
+          const frames = Math.min(seg.numSamples, Math.floor(raw.byteLength / src.blockAlign));
+
+          for (let i = 0; i < frames; i++) {
+            const frameOff = i * src.blockAlign;
+            for (let ch = 0; ch < outChannels; ch++) {
+              const sampleOff = frameOff + ch * (src.bitsPerSample / 8);
+              channelData[ch][seg.outOffset + i] = WavParser._readSample(view, sampleOff, src.format, src.bitsPerSample);
+            }
           }
         }
 
@@ -391,26 +504,28 @@ export class AudioEngine {
     const url = URL.createObjectURL(blob);
 
     // The blob duration = actualOutSamples / headerSR
-    // Original duration = totalSamples / origSR
-    // timeScale = blobDuration / originalDuration
+    // Session duration it covers = totalSamples / origSR
+    // timeScale = blobDuration / sessionDuration
+    this._playableSamples = totalSamples;
     this._blobDuration = actualOutSamples / headerSR;
-    this._timeScale = this._blobDuration / (wavInfo.totalSamples / origSR);
+    this._timeScale = this._blobDuration / (totalSamples / origSR);
 
     return url;
   }
 
   /**
-   * Get current playback time in original file seconds.
+   * Get current playback time in session seconds (original speed).
    */
   getCurrentTime() {
     return this.audio.currentTime / this._timeScale;
   }
 
   /**
-   * Get total duration in original file seconds.
+   * Get the playable duration in session seconds (original speed) — the whole
+   * session, all files, unless sessionWarning says otherwise.
    */
   getDuration() {
-    return this.wavInfo ? this.wavInfo.totalSamples / this.wavInfo.sampleRate : 0;
+    return this.wavInfo ? this._playableSamples / this.wavInfo.sampleRate : 0;
   }
 
   async play() {
@@ -449,7 +564,7 @@ export class AudioEngine {
   }
 
   seek(timeSec) {
-    // Convert original file time to blob time
+    // Convert session time to blob time
     const blobTime = timeSec * this._timeScale;
     this.audio.currentTime = Math.max(0, Math.min(blobTime, this.audio.duration || 0));
     if (this.onTimeUpdate) this.onTimeUpdate(this.getCurrentTime());
