@@ -5,6 +5,7 @@
  *
  * One list of commands (label + shortcut) and one menu structure feed:
  *   - the keyboard handler in both apps,
+ *   - every button in the page that carries a `data-cmd` attribute,
  *   - the native application menu on desktop,
  *   - the in-app menu bar on the web,
  *   - the keyboard-shortcuts dialog in both.
@@ -38,10 +39,12 @@ export const COMMANDS = {
   'view.showAll':          { label: 'Restore full view', keys: ['u'] },
   'view.brighter':         { label: 'Spectrogram brighter', keys: ['arrowup'] },
   'view.darker':           { label: 'Spectrogram darker', keys: ['arrowdown'] },
-  'view.files':            { label: 'File browser', keys: ['b'] },
-  'view.annotations':      { label: 'Annotations' },
+  'view.files':            { label: 'Files', keys: ['b'] },
+  'view.inspector':        { label: 'Inspector', keys: ['i'] },
+  'view.annotations':      { label: 'Regions' },
   'view.metadata':         { label: 'Metadata' },
-  'view.spectrum':         { label: 'Spectrum analyser' },
+  'view.display':          { label: 'Display settings' },
+  'view.spectrum':         { label: 'Analyzer' },
   'view.meter':            { label: 'Level meter' },
   'view.darkTheme':        { label: 'Dark theme' },
 
@@ -55,10 +58,10 @@ export const COMMANDS = {
   'transport.forward10':   { label: 'Forward 10 seconds', keys: ['shift+arrowright'] },
   'transport.loop':        { label: 'Loop selection', keys: ['l'] },
 
-  'annotations.add':       { label: 'Annotate selection…' },
-  'annotations.exportAll': { label: 'Export all annotations as WAV…' },
-  'annotations.save':      { label: 'Save annotation list…' },
-  'annotations.load':      { label: 'Load annotation list…' },
+  'annotations.add':       { label: 'Add region from selection…', keys: ['m'] },
+  'annotations.exportAll': { label: 'Export all regions as WAV…' },
+  'annotations.save':      { label: 'Save region list…' },
+  'annotations.load':      { label: 'Load region list…' },
 
   'process.normalize':     { label: 'Normalize…' },
 
@@ -70,9 +73,9 @@ export const COMMANDS = {
 export const MENUS = [
   { id: 'file', label: 'File', items: ['file.openFiles', 'file.openFolder', '-', 'file.exportWav', 'file.exportWavSpeed', 'file.exportImage', '-', 'file.liveInput', 'file.record', 'file.saveRecording'] },
   { id: 'edit', label: 'Edit', items: ['edit.clearSelection', 'edit.goTo'] },
-  { id: 'view', label: 'View', items: ['view.zoomIn', 'view.zoomOut', 'view.zoomFit', 'view.zoomSelection', '-', 'view.focusSelection', 'view.showAll', '-', 'view.brighter', 'view.darker', '-', 'view.files', 'view.annotations', 'view.metadata', 'view.spectrum', 'view.meter', '-', 'view.darkTheme'] },
+  { id: 'view', label: 'View', items: ['view.zoomIn', 'view.zoomOut', 'view.zoomFit', 'view.zoomSelection', '-', 'view.focusSelection', 'view.showAll', '-', 'view.brighter', 'view.darker', '-', 'view.files', 'view.inspector', 'view.meter', '-', 'view.annotations', 'view.metadata', 'view.display', 'view.spectrum', '-', 'view.darkTheme'] },
   { id: 'transport', label: 'Transport', items: ['transport.playPause', 'transport.stop', '-', 'transport.start', 'transport.end', 'transport.back1', 'transport.forward1', 'transport.back10', 'transport.forward10', '-', 'transport.loop'] },
-  { id: 'annotations', label: 'Annotations', items: ['annotations.add', '-', 'annotations.exportAll', 'annotations.save', 'annotations.load'] },
+  { id: 'annotations', label: 'Regions', items: ['annotations.add', '-', 'annotations.exportAll', 'annotations.save', 'annotations.load'] },
   { id: 'process', label: 'Process', items: ['process.normalize'] },
   { id: 'help', label: 'Help', items: ['help.shortcuts', 'help.help'] },
 ];
@@ -157,6 +160,14 @@ export class CommandRegistry {
     this._lastNative = '';
     this._openMenu = null;
     if (native && native.onCommand) native.onCommand(id => this.run(id));
+    document.addEventListener('pointerdown', e => {
+      if (!this._openMenu) return;
+      if (this._openMenu.el.contains(e.target) || this._openMenu.btn.contains(e.target)) return;
+      if (this._bar && this._bar.contains(e.target)) return;
+      this.closeMenu();
+    });
+    window.addEventListener('blur', () => this.closeMenu());
+    window.addEventListener('resize', () => this.closeMenu());
   }
 
   /** Attach behaviour to a command id. */
@@ -191,6 +202,14 @@ export class CommandRegistry {
     const b = this.bindings.get(id);
     if (!b || !b.checked) return null;
     try { return !!b.checked(); } catch (e) { return false; }
+  }
+
+  /** Pressed state for a button. Same as checked, unless the binding gives a
+   *  `pressed` of its own (Play is pressed while playing, but is no checkbox). */
+  isPressed(id) {
+    const b = this.bindings.get(id);
+    if (b && b.pressed) { try { return !!b.pressed(); } catch (e) { return false; } }
+    return this.isChecked(id);
   }
 
   run(id) {
@@ -303,17 +322,85 @@ export class CommandRegistry {
     }));
   }
 
-  /** Tell the registry that app state changed (selection, session, panels…). */
+  /** Tell the registry that app state changed (selection, session, panels…).
+   *  Cheap to call often: it is debounced and only touches what differs. */
   refresh() {
-    if (!this.native || !this.native.setMenu) return;
-    clearTimeout(this._refreshTimer);
+    if (this._refreshTimer) return;
     this._refreshTimer = setTimeout(() => {
+      this._refreshTimer = null;
+      this.syncButtons();
+      if (!this.native || !this.native.setMenu) return;
       const template = this.nativeTemplate();
       const json = JSON.stringify(template);
       if (json === this._lastNative) return;
       this._lastNative = json;
       this.native.setMenu(template);
-    }, 60);
+    }, 50);
+  }
+
+  /** Keep state fresh without every code path having to remember to say so:
+   *  after any interaction, and on a slow tick for changes nobody clicked for
+   *  (playback reaching the end, a file finishing loading). */
+  autoRefresh(interval = 400) {
+    for (const type of ['pointerup', 'keyup', 'change']) {
+      window.addEventListener(type, () => this.refresh(), true);
+    }
+    setInterval(() => { if (!document.hidden) this.refresh(); }, interval);
+    this.refresh();
+  }
+
+  // ── Buttons ───────────────────────────────────────────────────────
+
+  /**
+   * Wire every element with `data-cmd="<id>"` (runs the command) or
+   * `data-cmd-menu="<id> <id> - <id>"` (opens those commands as a menu).
+   * `data-show="enabled"` hides the element while its command is unavailable.
+   */
+  attachButtons(root = document) {
+    this._buttonRoot = root;
+    root.addEventListener('click', (e) => {
+      const el = e.target.closest ? e.target.closest('[data-cmd], [data-cmd-menu]') : null;
+      if (!el || el.disabled) return;
+      if (el.dataset.cmd) {
+        this.run(el.dataset.cmd);
+      } else if (this._openMenu && this._openMenu.btn === el) {
+        this.closeMenu();
+      } else {
+        this._openPopup(el.dataset.cmdMenu.split(/\s+/), el, { label: el.title || el.textContent.trim() });
+      }
+    });
+    this.syncButtons();
+  }
+
+  /** Bring every data-cmd element in line with its command's current state. */
+  syncButtons() {
+    const root = this._buttonRoot;
+    if (!root) return;
+    for (const el of root.querySelectorAll('[data-cmd]')) {
+      const id = el.dataset.cmd;
+      const bound = this.has(id);
+      const enabled = bound && this.isEnabled(id);
+      if (el.disabled !== !enabled) el.disabled = !enabled;
+      const checked = bound ? this.isPressed(id) : null;
+      if (checked === null) {
+        if (el.hasAttribute('aria-pressed')) el.removeAttribute('aria-pressed');
+      } else if (el.getAttribute('aria-pressed') !== String(checked)) {
+        el.setAttribute('aria-pressed', String(checked));
+      }
+      if (el.dataset.show === 'enabled' || !bound) {
+        const hide = !enabled;
+        if (el.hidden !== hide) el.hidden = hide;
+      }
+      if (bound && !el.dataset.tip) {
+        const key = this.shortcut(id);
+        const tip = this.label(id).replace(/…$/, '') + (key ? ` (${key})` : '');
+        if (el.title !== tip) el.title = tip;
+      }
+    }
+    for (const el of root.querySelectorAll('[data-cmd-menu]')) {
+      const any = el.dataset.cmdMenu.split(/\s+/).some(id => id !== '-' && this.has(id) && this.isEnabled(id));
+      if (el.disabled !== !any) el.disabled = !any;
+    }
   }
 
   /** Build the in-app menu bar (web). */
@@ -342,16 +429,6 @@ export class CommandRegistry {
       });
       el.appendChild(btn);
     }
-    if (!this._menuGlobals) {
-      this._menuGlobals = true;
-      document.addEventListener('pointerdown', e => {
-        if (!this._openMenu) return;
-        if (this._openMenu.el.contains(e.target) || this._bar.contains(e.target)) return;
-        this.closeMenu();
-      });
-      window.addEventListener('blur', () => this.closeMenu());
-      window.addEventListener('resize', () => this.closeMenu());
-    }
   }
 
   closeMenu() {
@@ -363,14 +440,27 @@ export class CommandRegistry {
   }
 
   _showMenu(menuId, btn, focusFirst = false) {
-    this.closeMenu();
     const menu = this.visibleMenus().find(m => m.id === menuId);
-    if (!menu) return;
+    if (menu) this._openPopup(menu.items, btn, { label: menu.label, bar: true, focusFirst });
+  }
+
+  /** Open a list of command ids ('-' = separator) as a menu under `btn`. */
+  _openPopup(ids, btn, { label = '', bar = false, focusFirst = false } = {}) {
+    this.closeMenu();
+    // Leave out what this app does not implement, then tidy the separators
+    const items = [];
+    for (const id of ids) {
+      if (id === '-') { if (items.length && items[items.length - 1] !== '-') items.push('-'); }
+      else if (this.has(id)) items.push(id);
+    }
+    while (items[items.length - 1] === '-') items.pop();
+    if (!items.length) return;
+
     const pop = document.createElement('div');
     pop.className = 'menu-popup';
     pop.setAttribute('role', 'menu');
-    pop.setAttribute('aria-label', menu.label);
-    for (const id of menu.items) {
+    pop.setAttribute('aria-label', label);
+    for (const id of items) {
       if (id === '-') {
         const hr = document.createElement('div');
         hr.className = 'menu-separator';
@@ -395,15 +485,14 @@ export class CommandRegistry {
       pop.appendChild(item);
     }
     pop.addEventListener('keydown', e => {
-      const items = [...pop.querySelectorAll('.menu-item:not(:disabled)')];
-      const i = items.indexOf(document.activeElement);
-      const bar = [...this._bar.querySelectorAll('.menubar-item')];
-      const b = bar.indexOf(btn);
-      if (e.key === 'ArrowDown') { e.preventDefault(); (items[i + 1] || items[0])?.focus(); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); (items[i - 1] || items[items.length - 1])?.focus(); }
-      else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      const entries = [...pop.querySelectorAll('.menu-item:not(:disabled)')];
+      const i = entries.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); (entries[i + 1] || entries[0])?.focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); (entries[i - 1] || entries[entries.length - 1])?.focus(); }
+      else if (bar && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
         e.preventDefault();
-        const next = bar[(b + (e.key === 'ArrowRight' ? 1 : -1) + bar.length) % bar.length];
+        const tops = [...this._bar.querySelectorAll('.menubar-item')];
+        const next = tops[(tops.indexOf(btn) + (e.key === 'ArrowRight' ? 1 : -1) + tops.length) % tops.length];
         this._showMenu(next.dataset.menu, next, true);
       } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.closeMenu(); btn.focus(); }
     });

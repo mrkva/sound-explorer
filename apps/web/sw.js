@@ -24,6 +24,7 @@ const APP_SHELL = [
   './js/render-worker.js',
   './js/version.js',
   './js/commands.js',
+  './js/readout.js',
   './js/theme.js',
   './js/fft-core.js',
   './js/colormaps.js',

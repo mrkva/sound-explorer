@@ -11,6 +11,8 @@
  *   shared/js/*     →  apps/desktop/src/           and  apps/web/js/
  *   shared/css/*    →  apps/desktop/styles/        and  apps/web/css/
  *   shared/fonts/*  →  apps/desktop/styles/fonts/  and  apps/web/css/fonts/
+ *   shared/html/*   →  into both index.html files, between the markers
+ *                      <!-- @shared name --> and <!-- @end name -->
  */
 import { readdirSync, readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
@@ -53,6 +55,42 @@ for (const [kind, dests] of Object.entries(TARGETS)) {
       }
     }
   }
+}
+
+// ── HTML partials ──────────────────────────────────────────────────
+// shared/html/<name>.html replaces whatever sits between
+//   <!-- @shared <name> -->   and   <!-- @end <name> -->
+// in each app's index.html, indented to match the opening marker. This keeps
+// markup that must be identical in both apps in one place without a build step.
+const PAGES = ['apps/desktop/index.html', 'apps/web/index.html'];
+const htmlDir = join(root, 'shared', 'html');
+const partials = existsSync(htmlDir) ? readdirSync(htmlDir).filter((n) => n.endsWith('.html')).sort() : [];
+
+for (const page of PAGES) {
+  const pagePath = join(root, page);
+  const before = readFileSync(pagePath, 'utf8');
+  let after = before;
+  for (const file of partials) {
+    const name = file.replace(/\.html$/, '');
+    const marker = new RegExp(`^([ \\t]*)<!-- @shared ${name} -->[\\s\\S]*?<!-- @end ${name} -->`, 'm');
+    const m = marker.exec(after);
+    if (!m) continue;
+    total++;
+    const indent = m[1];
+    const body = readFileSync(join(htmlDir, file), 'utf8').trimEnd().split('\n')
+      .map((line) => (line ? indent + line : line)).join('\n');
+    const block = `${indent}<!-- @shared ${name} -->\n${body}\n${indent}<!-- @end ${name} -->`;
+    if (block === m[0]) continue;
+    after = after.slice(0, m.index) + block + after.slice(m.index + m[0].length);
+    if (check) {
+      stale++;
+      console.error(`out of sync: ${page}  (partial: shared/html/${file})`);
+    } else {
+      written++;
+      console.log(`updated ${page}  ← shared/html/${file}`);
+    }
+  }
+  if (!check && after !== before) writeFileSync(pagePath, after);
 }
 
 if (check) {

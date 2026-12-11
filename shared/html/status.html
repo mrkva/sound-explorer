@@ -1,0 +1,16 @@
+<!-- Status bar: panel toggles at the ends, session facts and messages between. -->
+<footer class="status shell-status" id="status-bar">
+  <button class="st-toggle" id="btn-browse" data-cmd="view.files" data-only="desktop">Files</button>
+  <button class="st-info" id="file-info-area" title="Session files"><span id="file-info">No session loaded</span><span class="file-info-hint" id="file-info-hint"></span></button>
+  <span class="dim hide-s">Length <span id="duration">0:00</span></span>
+  <span class="dim hide-s" id="playback-format" data-only="desktop" title="Playback format">—</span>
+  <span class="dim hide-s st-cursor" title="Under the pointer"><span id="cursor-freq">— Hz</span><span id="cursor-time"></span></span>
+  <span class="st-msg" id="status" role="status">Ready</span>
+  <span class="st-edit" id="edit-badge" data-only="desktop" style="display:none" title="The file has unsaved edits">
+    <span class="edit-indicator">Edited</span>
+    <button id="btn-save-edits" class="edit-btn edit-btn-save" style="display:none" title="Save changes to the original file">Save</button>
+    <button id="btn-discard-edits" class="edit-btn edit-btn-discard" style="display:none" title="Discard edits and revert to the original">Discard</button>
+  </span>
+  <button class="st-toggle hide-s" id="btn-vu" data-cmd="view.meter">Meter</button>
+  <button class="st-toggle" id="btn-inspector" data-cmd="view.inspector">Inspector</button>
+</footer>

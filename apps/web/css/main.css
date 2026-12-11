@@ -21,7 +21,6 @@
   --info-text: var(--ink-3);
 }
 
-
 * {
   margin: 0;
   padding: 0;
@@ -294,111 +293,10 @@ body {
   height: 100%;
 }
 
-/* --- Toolbar --- */
-
-#toolbar {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  padding-left: calc(10px + env(safe-area-inset-left, 0px));
-  padding-right: calc(10px + env(safe-area-inset-right, 0px));
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--rule);
-  flex-wrap: wrap;
-  min-height: 36px;
-}
-
-.toolbar-logo {
-  width: 24px;
-  height: 24px;
-  object-fit: contain;
-}
-
-:root[data-theme="dark"] .toolbar-logo {
-  content: url('../img/logo_white.png');
-}
-
-.toolbar-title {
-  font-size: 13px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  color: var(--text-primary);
-}
-
 .toolbar-version {
   font-size: 10px;
   font-weight: 400;
   color: var(--text-secondary);
-}
-
-.toolbar-btn {
-  height: 28px;
-  padding: 0 10px;
-  font-size: 12px;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-}
-
-.btn-play-pause {
-  min-width: 72px;
-}
-
-/* Selects in toolbar should match button height */
-#toolbar .select {
-  height: 28px;
-  box-sizing: border-box;
-}
-
-.toolbar-sep {
-  width: 1px;
-  height: 20px;
-  background: var(--border);
-  margin: 0 4px;
-}
-
-.toolbar-spacer {
-  flex: 1;
-}
-
-.toolbar-label {
-  color: var(--text-secondary);
-  font-size: 11px;
-  text-transform: none;
-  letter-spacing: 0.04em;
-  margin-right: 2px;
-  line-height: 26px;
-}
-
-/* --- Info strip --- */
-
-#info-strip {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  padding: 5px 10px;
-  padding-left: calc(10px + constant(safe-area-inset-left, 0px));
-  padding-right: calc(10px + constant(safe-area-inset-right, 0px));
-  padding-left: calc(10px + env(safe-area-inset-left, 0px));
-  padding-right: calc(10px + env(safe-area-inset-right, 0px));
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--rule);
-  font-family: var(--font);
-  font-size: 12px;
-  min-height: 28px;
-  letter-spacing: 0.02em;
-}
-
-.info-cell {
-  white-space: nowrap;
-  color: var(--info-text);
-}
-
-.info-cell:first-child {
-  color: var(--accent);
 }
 
 /* --- Canvas --- */
@@ -415,75 +313,6 @@ body {
   position: relative;
   overflow: hidden;
   background: var(--bg-primary);
-}
-
-/* ── Tabbed sidebar ──────────────────────────────────────────────── */
-.app-sidebar {
-  position: relative;
-  width: 0;
-  min-width: 0;
-  background: var(--bg-secondary);
-  border-left: 1px solid var(--rule);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  transition: width 0.2s ease, min-width 0.2s ease;
-  flex-shrink: 0;
-}
-
-.app-sidebar.open {
-  width: 340px;
-  min-width: 340px;
-}
-
-.sidebar-tabs {
-  display: flex;
-  align-items: stretch;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-
-.sidebar-tab {
-  flex: 1;
-  padding: 7px 8px;
-  font-size: 11px;
-  font-weight: 600;
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.sidebar-tab.active {
-  color: var(--text-primary);
-  border-bottom-color: var(--accent);
-}
-
-.sidebar-tab:hover:not(.active) {
-  color: var(--text-primary);
-}
-
-.sidebar-close {
-  padding: 4px 10px;
-  font-size: 14px;
-  background: none;
-  border: none;
-  color: var(--text-secondary);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.sidebar-pane {
-  display: none;
-  flex-direction: column;
-  flex: 1;
-  overflow: hidden;
-}
-
-.sidebar-pane.active {
-  display: flex;
 }
 
 .sidebar-body {
@@ -633,16 +462,6 @@ body {
 .sidebar-resize-handle.dragging {
   background: var(--accent);
   opacity: 0.4;
-}
-
-/* Spectrum fullscreen mode */
-.app-sidebar.spectrum-fullscreen {
-  position: absolute;
-  inset: 0;
-  width: 100% !important;
-  min-width: 100% !important;
-  z-index: 10;
-  border-left: none;
 }
 
 .spectrum-line-item {
@@ -866,88 +685,6 @@ body {
   transition: opacity 0.8s ease;
 }
 
-/* --- Bottom bar --- */
-
-.bottom-toggle {
-  display: none;
-  width: 100%;
-  height: 24px;
-  border: none;
-  border-top: 1px solid var(--border);
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  font-size: 10px;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-#bottom-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 10px;
-  padding-left: calc(10px + constant(safe-area-inset-left, 0px));
-  padding-right: calc(10px + constant(safe-area-inset-right, 0px));
-  padding-left: calc(10px + env(safe-area-inset-left, 0px));
-  padding-right: calc(10px + env(safe-area-inset-right, 0px));
-  background: var(--bg-secondary);
-  border-top: 1px solid var(--rule);
-  flex-wrap: wrap;
-  min-height: 38px;
-  transition: max-height 0.2s ease, padding 0.2s ease, min-height 0.2s ease;
-  overflow: hidden;
-}
-
-#bottom-bar.collapsed {
-  max-height: 0;
-  padding-top: 0;
-  padding-bottom: 0;
-  min-height: 0;
-  border-top: none;
-}
-
-.control-section {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.control-section + .control-section {
-  padding-left: 8px;
-  border-left: 1px solid var(--border);
-}
-
-.section-label {
-  font-size: 9px;
-  text-transform: none;
-  letter-spacing: 0.06em;
-  color: var(--accent);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.control-group {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.ctrl-label {
-  color: var(--text-secondary);
-  font-size: 11px;
-  text-transform: none;
-  letter-spacing: 0.04em;
-  white-space: nowrap;
-}
-
-.ctrl-value {
-  color: var(--text-secondary);
-  font-size: 11px;
-  min-width: 48px;
-  text-align: right;
-  font-family: var(--font);
-}
-
 /* --- Status bar --- */
 
 /* Big VU Meter */
@@ -1055,23 +792,6 @@ body {
   text-align: right;
 }
 
-#status-bar {
-  padding: 3px 10px;
-  /* iOS 11.0-11.1 */
-  padding-bottom: calc(3px + constant(safe-area-inset-bottom, 0px));
-  padding-left: calc(10px + constant(safe-area-inset-left, 0px));
-  padding-right: calc(10px + constant(safe-area-inset-right, 0px));
-  /* iOS 11.2+ */
-  padding-bottom: calc(3px + env(safe-area-inset-bottom, 0px));
-  padding-left: calc(10px + env(safe-area-inset-left, 0px));
-  padding-right: calc(10px + env(safe-area-inset-right, 0px));
-  background: var(--bg-tertiary);
-  border-top: 1px solid var(--rule);
-  font-size: 11px;
-  color: var(--text-secondary);
-  min-height: 22px;
-}
-
 /* --- Update banner --- */
 
 .update-banner {
@@ -1144,62 +864,9 @@ body {
   border-color: var(--ink-2);
 }
 
-/* Live toggle — green */
-.btn-live-toggle {
-  background: #2d8a4e;
-  border-color: #2d8a4e;
-  color: #fff;
-}
-
-.btn-live-toggle:hover {
-  background: #36a35d;
-  border-color: #36a35d;
-}
-
-/* Live active — red to signal "stop" */
-.btn-live-toggle.btn-live-active {
-  background: var(--danger);
-  border-color: var(--danger);
-}
-
-.btn-live-toggle.btn-live-active:hover {
-  background: #b53030;
-  border-color: #b53030;
-}
-
-/* Record button — red outline, only fills when recording */
-.btn-record {
-  color: var(--danger);
-  border-color: var(--danger);
-  background: transparent;
-}
-
-.btn-record:hover {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: #fff;
-}
-
-.btn-record.recording {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: #fff;
-  animation: pulse-record 1s infinite;
-}
-
 @keyframes pulse-record {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.6; }
-}
-
-#live-controls {
-  display: none;
-  align-items: center;
-  gap: 4px;
-}
-
-#live-controls.active {
-  display: inline-flex;
 }
 
 #live-status {
@@ -1220,23 +887,6 @@ body {
   color: var(--accent-ink);
 }
 
-/* Dark mode toggle button */
-.btn-theme {
-  font-size: 14px;
-}
-
-/* Help button circular */
-.btn-help {
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border-radius: var(--radius);
-  font-weight: 600;
-  font-size: 13px;
-  text-align: center;
-  line-height: 22px;
-}
-
 /* --- Inputs --- */
 
 .input {
@@ -1249,22 +899,9 @@ body {
   font-family: var(--font);
 }
 
-#toolbar .input {
-  height: 28px;
-  box-sizing: border-box;
-}
-
 .input:focus {
   outline: none;
   border-color: var(--accent);
-}
-
-.input-time {
-  width: 80px;
-}
-
-.input-freq {
-  width: 70px;
 }
 
 /* --- Selects --- */
@@ -1282,122 +919,6 @@ body {
 .select:focus {
   outline: none;
   border-color: var(--accent);
-}
-
-.select-small {
-  font-size: 11px;
-  padding: 2px 4px;
-}
-
-/* Bottom bar theme button — only visible on mobile (toolbar one hidden in live mode) */
-.btn-theme-bottom {
-  display: none;
-}
-
-/* --- Sliders --- */
-
-.slider {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 80px;
-  height: 3px;
-  background: var(--slider-track);
-  border-radius: var(--radius);
-  outline: none;
-}
-
-.slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 12px;
-  height: 12px;
-  background: var(--slider-thumb);
-  border-radius: var(--radius);
-  cursor: pointer;
-  transition: background 0.15s;
-}
-
-.slider::-webkit-slider-thumb:hover {
-  background: var(--accent);
-}
-
-.slider::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
-  background: var(--slider-thumb);
-  border-radius: var(--radius);
-  cursor: pointer;
-  border: none;
-}
-
-.slider::-moz-range-thumb:hover {
-  background: var(--accent);
-}
-
-/* --- Selection controls --- */
-
-#selection-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.info-text {
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-family: var(--font);
-}
-
-/* --- Dialogs --- */
-
-dialog {
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 24px;
-  max-width: 500px;
-  width: 90vw;
-}
-
-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.5);
-}
-
-dialog h3 {
-  margin-bottom: 16px;
-  font-weight: 400;
-  font-size: 18px;
-  letter-spacing: -0.01em;
-}
-
-dialog h4 {
-  margin-top: 14px;
-  margin-bottom: 8px;
-  font-weight: 400;
-  font-size: 13px;
-  color: var(--text-secondary);
-  text-transform: none;
-  letter-spacing: 0.04em;
-}
-
-.shortcuts-table {
-  width: 100%;
-  margin-bottom: 10px;
-  border-collapse: collapse;
-}
-
-.shortcuts-table td {
-  padding: 4px 8px;
-  border-bottom: 1px solid var(--border);
-  font-size: 12px;
-}
-
-.shortcuts-table td:first-child {
-  color: var(--accent);
-  font-family: var(--font);
-  font-size: 11px;
-  width: 150px;
 }
 
 /* --- Annotations --- */
@@ -1459,8 +980,7 @@ dialog h4 {
 /* --- Keyboard focus indicators --- */
 .btn:focus-visible,
 .select:focus-visible,
-.input:focus-visible,
-.slider:focus-visible {
+.input:focus-visible{
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -1470,40 +990,10 @@ dialog h4 {
    ========================================================================== */
 
 @media (max-width: 768px) {
-  /* --- Bottom bar toggle visible on mobile --- */
-  .bottom-toggle {
-    display: block;
-  }
 
   /* --- Drop zone: mobile friendly --- */
   .drop-hint-desktop {
     display: none !important;
-  }
-
-  /* --- Toolbar: single compact row --- */
-  #toolbar {
-    gap: 3px;
-    padding: 4px 6px;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-  }
-
-  .toolbar-btn {
-    height: 36px;
-    padding: 0 8px;
-    font-size: 14px;
-    line-height: 1;
-    min-width: 36px;
-    box-sizing: border-box;
-  }
-
-  /* Hide button text labels on mobile — show icons only */
-  .btn-label {
-    display: none;
-  }
-
-  .btn-play-pause {
-    min-width: auto;
   }
 
   /* Constrain speed selector on mobile */
@@ -1513,129 +1003,19 @@ dialog h4 {
   }
 
   /* Hide secondary controls on mobile */
-  #toolbar .toolbar-sep,
-  #toolbar .toolbar-label,
-  #btn-goto-mode,
-  #input-goto,
-  #btn-goto,
-  #btn-shortcuts,
+  
   #btn-zoom-in,
   #btn-zoom-out {
     display: none !important;
-  }
-
-  .toolbar-logo {
-    width: 20px;
-    height: 20px;
-  }
-
-  .toolbar-title {
-    font-size: 11px;
   }
 
   .toolbar-version {
     display: none;
   }
 
-  .toolbar-spacer {
-    flex: 1;
-    min-width: 0;
-  }
-
   #output-samplerate {
     height: 36px;
     box-sizing: border-box;
-  }
-
-  #toolbar .input {
-    height: 36px;
-  }
-
-  /* --- Info strip: minimal --- */
-  #info-strip {
-    gap: 10px;
-    padding: 3px 6px;
-    font-size: 11px;
-    min-height: 22px;
-  }
-
-  #info-cursor,
-  #info-wallclock,
-  #info-file {
-    display: none;
-  }
-
-  /* --- Bottom bar: vertical stack on mobile --- */
-  #bottom-bar {
-    flex-direction: column;
-    align-items: stretch;
-    overflow-x: visible;
-    padding: 8px 10px;
-    gap: 8px;
-    min-height: auto;
-    max-height: 60vh;
-    overflow-y: auto;
-  }
-
-  .control-section {
-    flex-shrink: 0;
-    flex-wrap: wrap;
-    gap: 6px 12px;
-  }
-
-  .control-section + .control-section {
-    padding-left: 0;
-    border-left: none;
-    padding-top: 6px;
-    border-top: 1px solid var(--border);
-  }
-
-  .section-label {
-    font-size: 9px;
-    width: 100%;
-  }
-
-  .ctrl-label {
-    font-size: 11px;
-  }
-
-  /* Sliders: much larger for touch */
-  .slider {
-    width: 120px;
-    height: 6px;
-  }
-
-  .slider::-webkit-slider-thumb {
-    width: 28px;
-    height: 28px;
-  }
-
-  .slider::-moz-range-thumb {
-    width: 28px;
-    height: 28px;
-  }
-
-  .ctrl-value {
-    min-width: 36px;
-    font-size: 11px;
-  }
-
-  .select-small {
-    font-size: 12px;
-    height: 34px;
-    padding: 4px 6px;
-  }
-
-  .control-group {
-    gap: 6px;
-  }
-
-  /* Number inputs: larger for touch */
-  .input-freq {
-    width: 65px;
-    height: 34px;
-    font-size: 14px;
-    padding: 4px 6px;
   }
 
   /* VU meter button */
@@ -1664,39 +1044,6 @@ dialog h4 {
     width: 100px;
   }
 
-  /* --- Canvas: annotations panel fullscreen on mobile --- */
-  .app-sidebar.open {
-    position: fixed;
-    inset: 0;
-    width: 100% !important;
-    min-width: 0 !important;
-    z-index: 50;
-    border-left: none;
-  }
-
-  /* --- Selection controls: compact --- */
-  #selection-actions {
-    flex-wrap: wrap;
-    gap: 3px;
-  }
-
-  #selection-actions .toolbar-label {
-    display: inline !important;
-    font-size: 10px;
-  }
-
-  #selection-actions .input-time {
-    width: 60px;
-    height: 34px;
-    font-size: 11px;
-  }
-
-  /* --- Dialog --- */
-  dialog {
-    width: 95vw;
-    padding: 16px;
-  }
-
   /* --- General touch size --- */
   .btn {
     min-height: 30px;
@@ -1704,23 +1051,6 @@ dialog h4 {
 
   .btn-small {
     min-height: 26px;
-  }
-
-  /* --- Live controls: compact single row on mobile --- */
-  #live-controls.active {
-    display: flex;
-    flex-wrap: nowrap;
-    gap: 4px;
-    padding: 2px 0;
-    width: 100%;
-    align-items: center;
-  }
-
-  #live-controls .select {
-    height: 34px;
-    font-size: 11px;
-    flex: 1;
-    min-width: 0;
   }
 
   #select-input-device {
@@ -1731,32 +1061,10 @@ dialog h4 {
     max-width: 60px;
   }
 
-  #live-controls .btn {
-    height: 34px;
-    padding: 0 10px;
-    font-size: 12px;
-    min-width: 40px;
-    flex-shrink: 0;
-  }
-
-  #btn-live-stop {
-    font-weight: 600;
-  }
-
   #live-status {
     display: none; /* SR in status bar, time on spectrogram axes */
   }
 
-  .btn-theme-bottom {
-    display: inline-block;
-  }
-
-  /* --- Status bar --- */
-  #status-bar {
-    font-size: 10px;
-    padding: 2px 6px;
-    min-height: 18px;
-  }
 }
 
 /* Disclaimer modal */

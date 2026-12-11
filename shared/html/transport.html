@@ -1,0 +1,65 @@
+<!-- Transport: every control is its own ruled cell. Buttons with data-cmd are
+     wired, enabled and pressed by the command registry (shared/js/commands.js). -->
+<header class="transport shell-toolbar" id="transport">
+  <div class="trow trow-a">
+    <button class="tcell tbtn" id="btn-open-folder" data-cmd="file.openFolder" data-only="desktop"><svg class="i s"><use href="#i-open"/></svg>Open folder</button>
+    <button class="tcell tbtn" id="btn-open-file" data-cmd="file.openFiles"><svg class="i s"><use href="#i-open"/></svg>Open files</button>
+    <button class="tcell tbtn" id="btn-export" data-cmd-menu="file.exportWav file.exportWavSpeed file.exportImage - annotations.exportAll file.saveRecording" aria-haspopup="menu" title="Export"><svg class="i s"><use href="#i-export"/></svg>Export</button>
+    <button class="tcell tbtn sq" data-cmd="transport.start" aria-label="Go to start"><svg class="i"><use href="#i-start"/></svg></button>
+    <button class="tcell tbtn sq t-play" id="btn-play" data-cmd="transport.playPause" aria-label="Play / pause"><svg class="i i-off"><use href="#i-play"/></svg><svg class="i i-on"><use href="#i-pause"/></svg></button>
+    <button class="tcell tbtn sq" id="btn-stop" data-cmd="transport.stop" aria-label="Stop"><svg class="i"><use href="#i-stop"/></svg></button>
+    <button class="tcell tbtn sq" data-cmd="transport.end" aria-label="Go to end"><svg class="i"><use href="#i-end"/></svg></button>
+    <button class="tcell tbtn sq" id="btn-loop" data-cmd="transport.loop" aria-label="Loop selection"><svg class="i s"><use href="#i-loop"/></svg></button>
+    <button class="tcell tbtn t-live" id="btn-live-input" data-cmd="file.liveInput"><svg class="i s"><use href="#i-live"/></svg>Live</button>
+    <button class="tcell tbtn t-rec" id="btn-live-record" data-cmd="file.record" data-show="enabled"><svg class="i"><use href="#i-rec"/></svg>Rec</button>
+    <button class="tcell tbtn" id="btn-live-save" data-cmd="file.saveRecording" data-show="enabled">Save recording</button>
+    <div class="tcell t-pos" id="pos-cell"><span class="lbl">Position</span><button class="readout" id="current-time" title="Click or press G to type a time">0:00.00</button></div>
+    <div class="tcell t-clock" id="wall-time-group"><span class="lbl">Clock<select id="date-input" class="date-pick" style="display:none" title="Recording date"></select></span><button class="readout clock" id="wall-time" title="Click to type a clock time">--:--:--</button></div>
+    <div class="tcell t-livewin" id="live-controls" style="display:none"><span class="lbl">Live window</span>
+      <select class="sel" id="select-live-window" title="Visible time window">
+        <option value="2">2 s</option>
+        <option value="5">5 s</option>
+        <option value="10" selected>10 s</option>
+        <option value="20">20 s</option>
+        <option value="30">30 s</option>
+      </select>
+    </div>
+    <div class="tcell fill fill-a"><span id="live-status" class="live-status"></span></div>
+    <label class="tcell t-speed"><span class="lbl">Speed</span>
+      <select class="sel" id="output-samplerate" title="Play as a different sample rate (tape speed)"><option value="1">1×</option></select>
+    </label>
+    <label class="tcell t-gain"><span class="lbl">Gain, dB</span><input class="fld" id="audio-gain" type="number" value="0" step="1" min="-60" max="60" title="Playback gain"></label>
+  </div>
+  <div class="trow trow-b">
+    <label class="tcell t-unit"><span class="lbl">Selection in</span>
+      <select class="sel" id="selection-time-base" title="Show the selection as a position in the session or as time of day">
+        <option value="file">Position</option>
+        <option value="wall">Clock</option>
+      </select>
+    </label>
+    <label class="tcell t-fld"><span class="lbl">Start</span><input class="fld" id="selection-start" type="text" placeholder="—" autocomplete="off" spellcheck="false"></label>
+    <label class="tcell t-fld"><span class="lbl">End</span><input class="fld" id="selection-end" type="text" placeholder="—" autocomplete="off" spellcheck="false"></label>
+    <label class="tcell t-fld t-len"><span class="lbl">Length</span><input class="fld" id="selection-length" type="text" placeholder="—" autocomplete="off" spellcheck="false"></label>
+    <label class="tcell t-preset"><span class="lbl">Preset</span>
+      <select class="sel" id="selection-duration-preset" title="Set the selection length">
+        <option value="">—</option>
+        <option value="5">5 s</option>
+        <option value="10">10 s</option>
+        <option value="15">15 s</option>
+        <option value="30">30 s</option>
+        <option value="45">45 s</option>
+        <option value="60">1 min</option>
+        <option value="120">2 min</option>
+        <option value="300">5 min</option>
+      </select>
+    </label>
+    <button class="tcell tbtn" id="btn-annotate-selection" data-cmd="annotations.add">Add region</button>
+    <button class="tcell tbtn" id="btn-zoom-sel" data-cmd="view.zoomSelection">Zoom to selection</button>
+    <button class="tcell tbtn" id="btn-trim-selection" data-cmd="view.focusSelection">Trim view</button>
+    <button class="tcell tbtn" id="btn-untrim" data-cmd="view.showAll" data-show="enabled">Show all</button>
+    <div class="tcell fill fill-b"></div>
+    <button class="tcell tbtn sq" id="btn-zoom-out" data-cmd="view.zoomOut" aria-label="Zoom out">−</button>
+    <button class="tcell tbtn sq" id="btn-zoom-in" data-cmd="view.zoomIn" aria-label="Zoom in">+</button>
+    <button class="tcell tbtn t-fit" id="btn-zoom-fit" data-cmd="view.zoomFit">Fit</button>
+  </div>
+</header>

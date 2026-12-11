@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-platform="desktop">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -18,200 +18,97 @@
   <link rel="stylesheet" href="styles/main.css">
 </head>
 <body class="shell">
-  <!-- Primary toolbar: file, transport, zoom, annotations -->
-  <div class="toolbar toolbar-primary shell-toolbar">
-    <img id="logo-img" src="img/logo_black.png" alt="LOM" class="toolbar-logo">
-    <span class="toolbar-title">Sound Explorer</span>
-    <div class="toolbar-separator"></div>
+  <!-- @shared icons -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <symbol id="i-play" viewBox="0 0 16 16"><path d="M4 2l10 6-10 6z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 16 16"><path d="M3 2h4v12H3zM9 2h4v12H9z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 16 16"><path d="M3 3h10v10H3z"/></symbol>
+    <symbol id="i-start" viewBox="0 0 16 16"><path d="M2 2h2v12H2zM14 2L5 8l9 6z"/></symbol>
+    <symbol id="i-end" viewBox="0 0 16 16"><path d="M12 2h2v12h-2zM2 2l9 6-9 6z"/></symbol>
+    <symbol id="i-rec" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5"/></symbol>
+    <symbol id="i-loop" viewBox="0 0 16 16"><path d="M11 1.5l2.5 2.5L11 6.5M13 4H5a3 3 0 0 0-3 3v1M5 14.5L2.5 12 5 9.5M3 12h8a3 3 0 0 0 3-3V8"/></symbol>
+    <symbol id="i-open" viewBox="0 0 16 16"><path d="M1.5 3.5h4.5l1.5 2h7v7h-13z"/></symbol>
+    <symbol id="i-export" viewBox="0 0 16 16"><path d="M8 2v8M4.5 6.5L8 10l3.5-3.5M2.5 13.5h11"/></symbol>
+    <symbol id="i-live" viewBox="0 0 16 16"><path d="M8 1.5v8M5.5 4v3a2.5 2.5 0 0 0 5 0V4a2.5 2.5 0 0 0-5 0zM3 7.5a5 5 0 0 0 10 0M8 12.5v2"/></symbol>
+  </svg>
+  <!-- @end icons -->
 
-    <!-- Live group (Live + Rec + Save together, matching web layout) -->
-    <div class="toolbar-group">
-      <button id="btn-live-input" class="live-btn" title="Live audio input from microphone or sound card">Live Input</button>
-      <button id="btn-live-record" class="btn-record" title="Record live input" style="display:none">&#x23FA; Rec</button>
-      <button id="btn-live-save" class="btn-save" title="Save recording as WAV" style="display:none">Save WAV</button>
-    </div>
-
-    <!-- File I/O group (Open + Export together) -->
-    <div class="toolbar-group">
-      <button id="btn-open-folder" class="primary" title="Open a folder of WAV files">Open Folder</button>
-      <button id="btn-open-file" title="Open individual WAV file(s)">Open File(s)</button>
-      <button id="btn-export-selection" class="btn-save" title="Export selection as WAV" style="display:none">&#x2913; WAV</button>
-      <button id="btn-export-slowed" class="btn-save" title="Export selection with current playback speed applied" style="display:none">&#x2913; WAV</button>
-      <button id="btn-export-png" title="Export spectrogram as PNG" style="display:none">&#x2913; PNG</button>
-    </div>
-
-    <div class="toolbar-separator"></div>
-
-    <!-- Playback group -->
-    <div class="toolbar-group">
-      <button id="btn-play" class="transport-btn btn-action" title="Play / Pause (Space)">&#9654; Play</button>
-      <button id="btn-stop" class="transport-btn" title="Stop playback">&#9632; Stop</button>
-    </div>
-
-    <div class="toolbar-separator"></div>
-
-    <!-- Speed control -->
-    <div class="toolbar-group">
-      <div class="control-item">
-        <label for="output-samplerate">Play as</label>
-        <select id="output-samplerate" title="Sample rate interpretation (tape speed)">
-          <option value="1">Native</option>
+  <!-- @shared transport -->
+  <!-- Transport: every control is its own ruled cell. Buttons with data-cmd are
+       wired, enabled and pressed by the command registry (shared/js/commands.js). -->
+  <header class="transport shell-toolbar" id="transport">
+    <div class="trow trow-a">
+      <button class="tcell tbtn" id="btn-open-folder" data-cmd="file.openFolder" data-only="desktop"><svg class="i s"><use href="#i-open"/></svg>Open folder</button>
+      <button class="tcell tbtn" id="btn-open-file" data-cmd="file.openFiles"><svg class="i s"><use href="#i-open"/></svg>Open files</button>
+      <button class="tcell tbtn" id="btn-export" data-cmd-menu="file.exportWav file.exportWavSpeed file.exportImage - annotations.exportAll file.saveRecording" aria-haspopup="menu" title="Export"><svg class="i s"><use href="#i-export"/></svg>Export</button>
+      <button class="tcell tbtn sq" data-cmd="transport.start" aria-label="Go to start"><svg class="i"><use href="#i-start"/></svg></button>
+      <button class="tcell tbtn sq t-play" id="btn-play" data-cmd="transport.playPause" aria-label="Play / pause"><svg class="i i-off"><use href="#i-play"/></svg><svg class="i i-on"><use href="#i-pause"/></svg></button>
+      <button class="tcell tbtn sq" id="btn-stop" data-cmd="transport.stop" aria-label="Stop"><svg class="i"><use href="#i-stop"/></svg></button>
+      <button class="tcell tbtn sq" data-cmd="transport.end" aria-label="Go to end"><svg class="i"><use href="#i-end"/></svg></button>
+      <button class="tcell tbtn sq" id="btn-loop" data-cmd="transport.loop" aria-label="Loop selection"><svg class="i s"><use href="#i-loop"/></svg></button>
+      <button class="tcell tbtn t-live" id="btn-live-input" data-cmd="file.liveInput"><svg class="i s"><use href="#i-live"/></svg>Live</button>
+      <button class="tcell tbtn t-rec" id="btn-live-record" data-cmd="file.record" data-show="enabled"><svg class="i"><use href="#i-rec"/></svg>Rec</button>
+      <button class="tcell tbtn" id="btn-live-save" data-cmd="file.saveRecording" data-show="enabled">Save recording</button>
+      <div class="tcell t-pos" id="pos-cell"><span class="lbl">Position</span><button class="readout" id="current-time" title="Click or press G to type a time">0:00.00</button></div>
+      <div class="tcell t-clock" id="wall-time-group"><span class="lbl">Clock<select id="date-input" class="date-pick" style="display:none" title="Recording date"></select></span><button class="readout clock" id="wall-time" title="Click to type a clock time">--:--:--</button></div>
+      <div class="tcell t-livewin" id="live-controls" style="display:none"><span class="lbl">Live window</span>
+        <select class="sel" id="select-live-window" title="Visible time window">
+          <option value="2">2 s</option>
+          <option value="5">5 s</option>
+          <option value="10" selected>10 s</option>
+          <option value="20">20 s</option>
+          <option value="30">30 s</option>
         </select>
       </div>
+      <div class="tcell fill fill-a"><span id="live-status" class="live-status"></span></div>
+      <label class="tcell t-speed"><span class="lbl">Speed</span>
+        <select class="sel" id="output-samplerate" title="Play as a different sample rate (tape speed)"><option value="1">1×</option></select>
+      </label>
+      <label class="tcell t-gain"><span class="lbl">Gain, dB</span><input class="fld" id="audio-gain" type="number" value="0" step="1" min="-60" max="60" title="Playback gain"></label>
     </div>
-
-    <div class="toolbar-separator"></div>
-
-    <!-- Zoom & navigation group -->
-    <div class="toolbar-group">
-      <button id="btn-zoom-in" title="Zoom in (scroll up)">+ Zoom</button>
-      <button id="btn-zoom-out" title="Zoom out (scroll down)">- Zoom</button>
-      <button id="btn-zoom-fit" title="Fit entire session in view">Fit</button>
-      <button id="btn-zoom-sel" title="Zoom to selection (S)">Sel</button>
-      <button id="btn-trim-selection" title="Crop view to selection (T). Use Export WAV to save." style="display:none">Trim</button>
-      <button id="btn-untrim" style="display:none;" title="Restore full session (U)">Untrim</button>
-    </div>
-
-    <div class="toolbar-separator"></div>
-
-    <!-- Selection controls (hidden until selection) -->
-    <div class="toolbar-group selection-actions" id="selection-actions" style="display: none;">
-      <div class="control-item">
-        <label for="selection-time-base">Range</label>
-        <select id="selection-time-base" title="Read From/To as a position in the session, or as wall-clock time of day">
-          <option value="file">File</option>
-          <option value="wall">Wall</option>
+    <div class="trow trow-b">
+      <label class="tcell t-unit"><span class="lbl">Selection in</span>
+        <select class="sel" id="selection-time-base" title="Show the selection as a position in the session or as time of day">
+          <option value="file">Position</option>
+          <option value="wall">Clock</option>
         </select>
-      </div>
-      <div class="control-item">
-        <label>From</label>
-        <input type="text" id="selection-start" class="selection-time-input" placeholder="0:00.00" title="Selection start (click to edit)">
-      </div>
-      <div class="control-item">
-        <label>To</label>
-        <input type="text" id="selection-end" class="selection-time-input" placeholder="0:00.00" title="Selection end (click to edit)">
-      </div>
-      <div class="control-item">
-        <label>Dur</label>
-        <select id="selection-duration-preset" title="Set selection duration">
-          <option value="">--</option>
-          <option value="5">5s</option>
-          <option value="10">10s</option>
-          <option value="15">15s</option>
-          <option value="30">30s</option>
-          <option value="45">45s</option>
-          <option value="60">60s</option>
-          <option value="120">2m</option>
-          <option value="300">5m</option>
+      </label>
+      <label class="tcell t-fld"><span class="lbl">Start</span><input class="fld" id="selection-start" type="text" placeholder="—" autocomplete="off" spellcheck="false"></label>
+      <label class="tcell t-fld"><span class="lbl">End</span><input class="fld" id="selection-end" type="text" placeholder="—" autocomplete="off" spellcheck="false"></label>
+      <label class="tcell t-fld t-len"><span class="lbl">Length</span><input class="fld" id="selection-length" type="text" placeholder="—" autocomplete="off" spellcheck="false"></label>
+      <label class="tcell t-preset"><span class="lbl">Preset</span>
+        <select class="sel" id="selection-duration-preset" title="Set the selection length">
+          <option value="">—</option>
+          <option value="5">5 s</option>
+          <option value="10">10 s</option>
+          <option value="15">15 s</option>
+          <option value="30">30 s</option>
+          <option value="45">45 s</option>
+          <option value="60">1 min</option>
+          <option value="120">2 min</option>
+          <option value="300">5 min</option>
         </select>
-      </div>
-      <span class="selection-info" id="selection-info"></span>
-      <button id="btn-annotate-selection" class="annotations-btn">Annotate</button>
+      </label>
+      <button class="tcell tbtn" id="btn-annotate-selection" data-cmd="annotations.add">Add region</button>
+      <button class="tcell tbtn" id="btn-zoom-sel" data-cmd="view.zoomSelection">Zoom to selection</button>
+      <button class="tcell tbtn" id="btn-trim-selection" data-cmd="view.focusSelection">Trim view</button>
+      <button class="tcell tbtn" id="btn-untrim" data-cmd="view.showAll" data-show="enabled">Show all</button>
+      <div class="tcell fill fill-b"></div>
+      <button class="tcell tbtn sq" id="btn-zoom-out" data-cmd="view.zoomOut" aria-label="Zoom out">−</button>
+      <button class="tcell tbtn sq" id="btn-zoom-in" data-cmd="view.zoomIn" aria-label="Zoom in">+</button>
+      <button class="tcell tbtn t-fit" id="btn-zoom-fit" data-cmd="view.zoomFit">Fit</button>
     </div>
+  </header>
+  <!-- @end transport -->
 
-    <!-- Live controls (visible during live mode) -->
-    <div class="toolbar-group live-controls" id="live-controls" style="display: none;">
-      <select id="select-input-device" title="Audio input device"></select>
-      <div class="control-item">
-        <label for="select-live-window">View</label>
-        <select id="select-live-window" title="Visible time window">
-          <option value="2">2s</option>
-          <option value="5">5s</option>
-          <option value="10" selected>10s</option>
-          <option value="20">20s</option>
-          <option value="30">30s</option>
-        </select>
-      </div>
-      <span id="live-status" class="live-status"></span>
-    </div>
-
-    <span class="toolbar-spacer"></span>
-  </div>
-
-  <!-- Info strip: compact status bar with fixed-width values -->
-  <div class="info-strip shell-info">
-    <span class="info-cell info-cell-editable" id="pos-cell" title="Playback position — double-click to jump">
-      <span class="info-label">POS</span>
-      <span class="info-val mono-fixed" id="current-time">0:00.00</span>
-    </span>
-    <span class="info-cell info-cell-editable wall-time-block" id="wall-time-group" title="Wall clock time — double-click to jump">
-      <span class="info-label">WALL</span>
-      <span class="info-val wall-val" id="wall-time">--:--:--</span>
-      <select id="date-input" style="display:none;" title="Recording date"></select>
-    </span>
-    <span class="info-cell" title="Total duration">
-      <span class="info-label">DUR</span>
-      <span class="info-val mono-fixed" id="duration">0:00</span>
-    </span>
-    <span class="info-cell" title="Cursor position">
-      <span class="info-label">CUR</span>
-      <span class="info-val cursor-freq" id="cursor-freq">-- Hz</span>
-      <span class="info-val cursor-time" id="cursor-time">--:--</span>
-    </span>
-    <span class="info-cell" title="Playback format">
-      <span class="info-label">OUT</span>
-      <span class="info-val dim" id="playback-format">--</span>
-    </span>
-    <span class="info-cell">
-      <span class="info-label">TC offset</span>
-      <select id="tc-offset" title="Timecode offset correction (e.g., fix UTC+2 recording to UTC)">
-        <option value="0">0h</option>
-        <option value="-12">-12h</option>
-        <option value="-11">-11h</option>
-        <option value="-10">-10h</option>
-        <option value="-9">-9h</option>
-        <option value="-8">-8h</option>
-        <option value="-7">-7h</option>
-        <option value="-6">-6h</option>
-        <option value="-5">-5h</option>
-        <option value="-4">-4h</option>
-        <option value="-3">-3h</option>
-        <option value="-2">-2h</option>
-        <option value="-1">-1h</option>
-        <option value="1">+1h</option>
-        <option value="2">+2h</option>
-        <option value="3">+3h</option>
-        <option value="4">+4h</option>
-        <option value="5">+5h</option>
-        <option value="6">+6h</option>
-        <option value="7">+7h</option>
-        <option value="8">+8h</option>
-        <option value="9">+9h</option>
-        <option value="10">+10h</option>
-        <option value="11">+11h</option>
-        <option value="12">+12h</option>
-      </select>
-    </span>
-    <span class="info-cell info-file-cell" id="file-info-area">
-      <span id="file-info">No session loaded</span>
-      <span class="file-info-hint" id="file-info-hint"></span>
-    </span>
-    <span class="info-cell edit-controls" id="edit-badge" style="display:none" title="File has unsaved edits">
-      <span class="edit-indicator">&#x25CF; Edited</span>
-      <button id="btn-save-edits" class="edit-btn edit-btn-save" style="display:none" title="Save changes to original file">Save</button>
-      <button id="btn-discard-edits" class="edit-btn edit-btn-discard" style="display:none" title="Discard edits, revert to original">Discard</button>
-    </span>
-  </div>
-
-  <!-- Main content area: left strip / browser / spectrogram / sidebar / right strip -->
+  <!-- Work area: file browser / spectrogram / inspector -->
   <div class="main-content shell-main">
-    <!-- Left vertical strip: Browse, Normalize -->
-    <div class="side-strip side-strip-left">
-      <button id="btn-browse" class="side-strip-btn" title="Browse and organize WAV files">
-        <span class="side-strip-icon">&#x229E;</span>
-        <span class="side-strip-label">Browse</span>
-      </button>
-      <button id="browser-normalize" class="side-strip-btn" title="Normalize file to -3 dBFS (loaded file, or selected in browser)" disabled>
-        <span class="side-strip-icon">&#x2195;</span>
-        <span class="side-strip-label">Normalize</span>
-      </button>
-    </div>
-
     <!-- File browser sidebar (left, collapsible) -->
     <div class="browser-panel" id="browser-panel">
       <div class="browser-toolbar">
         <button id="browser-up" class="browser-nav-btn" title="Go to parent folder">&#x2191; Up</button>
         <button id="browser-rename" class="browser-nav-btn" title="Rename selected file (F2)" disabled>Rename</button>
+        <button id="browser-normalize" class="browser-nav-btn" title="Normalize to −3 dBFS: the file selected here, or the loaded file" disabled>Normalize</button>
         <div class="browser-breadcrumb" id="browser-breadcrumb"></div>
         <span style="flex:1"></span>
         <div class="browser-columns-menu" id="browser-columns-menu">
@@ -282,21 +179,21 @@
       </div>
     </div>
 
-    <!-- Tabbed sidebar (Annotations + Metadata) -->
+    <!-- Inspector: Regions / Metadata / Display / Analyzer -->
     <div class="app-sidebar" id="app-sidebar">
-      <div class="sidebar-tabs">
-        <button class="sidebar-tab active" data-tab="annotations">Annotations (<span id="annotation-count">0</span>)</button>
+      <div class="sidebar-tabs" role="tablist">
+        <button class="sidebar-tab active" data-tab="annotations">Regions <span class="count" id="annotation-count">0</span></button>
         <button class="sidebar-tab" data-tab="metadata">Metadata</button>
-        <button class="sidebar-tab" data-tab="spectrum">Spectrum</button>
-        <button id="btn-close-sidebar" class="sidebar-close" title="Close sidebar">&times;</button>
+        <button class="sidebar-tab" data-tab="display">Display</button>
+        <button class="sidebar-tab" data-tab="spectrum">Analyzer</button>
       </div>
 
-      <!-- Annotations tab -->
+      <!-- Regions tab (annotations in the code and the JSON format) -->
       <div class="sidebar-pane active" data-tab="annotations">
         <div class="sidebar-actions">
-          <button id="btn-export-all-wavs" title="Export all annotations as WAV files">Export All</button>
-          <button id="btn-export-annotations" title="Save annotations to JSON">Save</button>
-          <button id="btn-load-annotations" title="Load annotations from file">Load</button>
+          <button id="btn-export-all-wavs" title="Export every region as its own WAV file">Export all as WAV</button>
+          <button id="btn-export-annotations" title="Save the region list as JSON">Save list</button>
+          <button id="btn-load-annotations" title="Load a region list from a JSON file">Load list</button>
         </div>
         <div class="sidebar-body" id="annotations-list"></div>
       </div>
@@ -394,7 +291,123 @@
         </div>
       </div>
 
-      <!-- Spectrum analyser tab -->
+      <!-- @shared display-pane -->
+      <!-- Display settings (inspector tab). Same controls and ids in both apps. -->
+      <div class="sidebar-pane" data-tab="display">
+        <div class="sidebar-body spec-body">
+          <div class="sub">Spectrogram</div>
+          <div class="spec">
+            <label class="k" for="spect-gain" title="Display brightness (dB offset)">Brightness</label>
+            <span class="v"><input type="range" id="spect-gain" min="0" max="80" value="0" step="1"><span class="num" id="spect-gain-value">0 dB</span></span>
+            <label class="k" for="dynamic-range" title="Dynamic range: lower values give higher contrast">Contrast</label>
+            <span class="v"><input type="range" id="dynamic-range" min="30" max="140" value="90" step="5"><span class="num" id="range-value">90 dB</span></span>
+            <label class="k" for="color-preset">Colours</label>
+            <span><select id="color-preset">
+              <option value="viridis" selected>Viridis</option>
+              <option value="magma">Magma</option>
+              <option value="inferno">Inferno</option>
+              <option value="grayscale">Grayscale</option>
+              <option value="green">Green</option>
+              <option value="hot">Hot</option>
+            </select></span>
+            <label class="k" for="fft-size" title="Larger sizes show finer frequency detail but less time precision">FFT size</label>
+            <span><select id="fft-size">
+              <option value="128">128</option>
+              <option value="256">256</option>
+              <option value="512">512</option>
+              <option value="1024">1024</option>
+              <option value="2048" selected>2048</option>
+              <option value="4096">4096</option>
+              <option value="8192">8192</option>
+              <option value="16384">16384</option>
+              <option value="32768">32768</option>
+            </select></span>
+            <label class="k" for="fft-window" title="Window function: frequency resolution against spectral leakage">Window</label>
+            <span><select id="fft-window">
+              <option value="hann" selected>Hann</option>
+              <option value="hamming">Hamming</option>
+              <option value="blackman-harris">Blackman-Harris</option>
+              <option value="flat-top">Flat top</option>
+            </select></span>
+            <div class="spec-row" id="channel-control" style="display:none">
+              <label class="k" for="channel-select" title="Which audio channel to analyse">Channel</label>
+              <span><select id="channel-select"></select></span>
+            </div>
+          </div>
+          <div class="sub">Frequency</div>
+          <div class="spec">
+            <label class="k" for="min-freq">Lowest, Hz</label>
+            <span><input type="number" id="min-freq" value="0" min="0" max="192000" step="100"></span>
+            <label class="k" for="max-freq">Highest, Hz</label>
+            <span><input type="number" id="max-freq" value="24000" min="500" max="192000" step="500"></span>
+            <label class="k" for="freq-preset">Preset</label>
+            <span><select id="freq-preset">
+              <option value="full">Full</option>
+              <option value="bird">Birds</option>
+              <option value="voice">Voice</option>
+              <option value="low">Low</option>
+              <option value="mid">Mid</option>
+            </select></span>
+            <label class="k" for="log-freq" title="Logarithmic frequency scale, closer to how we hear">Log scale</label>
+            <span class="v"><input type="checkbox" id="log-freq"></span>
+          </div>
+          <div id="display-audio">
+            <div class="sub">Audio</div>
+            <div class="spec">
+              <div class="spec-row" data-only="desktop">
+                <label class="k" for="audio-output">Output</label>
+                <span><select id="audio-output" title="Audio output device"></select></span>
+              </div>
+              <div class="spec-row" id="input-device-group" style="display:none">
+                <label class="k" for="select-input-device">Live input</label>
+                <span><select id="select-input-device" title="Audio input device for live mode"></select></span>
+              </div>
+            </div>
+          </div>
+          <div class="sub">Time and appearance</div>
+          <div class="spec">
+            <div class="spec-row" data-only="desktop">
+              <label class="k" for="tc-offset" title="Correct the recorder's clock, for example a recorder set to UTC">Clock offset</label>
+              <span><select id="tc-offset">
+                <option value="-12">−12 h</option>
+                <option value="-11">−11 h</option>
+                <option value="-10">−10 h</option>
+                <option value="-9">−9 h</option>
+                <option value="-8">−8 h</option>
+                <option value="-7">−7 h</option>
+                <option value="-6">−6 h</option>
+                <option value="-5">−5 h</option>
+                <option value="-4">−4 h</option>
+                <option value="-3">−3 h</option>
+                <option value="-2">−2 h</option>
+                <option value="-1">−1 h</option>
+                <option value="0" selected>0 h</option>
+                <option value="1">+1 h</option>
+                <option value="2">+2 h</option>
+                <option value="3">+3 h</option>
+                <option value="4">+4 h</option>
+                <option value="5">+5 h</option>
+                <option value="6">+6 h</option>
+                <option value="7">+7 h</option>
+                <option value="8">+8 h</option>
+                <option value="9">+9 h</option>
+                <option value="10">+10 h</option>
+                <option value="11">+11 h</option>
+                <option value="12">+12 h</option>
+              </select></span>
+            </div>
+            <label class="k" for="theme-select">Theme</label>
+            <span><select id="theme-select">
+              <option value="system">Same as system</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select></span>
+          </div>
+        </div>
+      </div>
+      <!-- @end display-pane -->
+
+      <!-- Analyzer tab -->
       <div class="sidebar-pane" data-tab="spectrum">
         <div class="spectrum-canvas-wrap">
           <canvas id="spectrum-canvas"></canvas>
@@ -416,26 +429,6 @@
         <div id="spectrum-lines-list" class="spectrum-lines-list"></div>
       </div>
     </div>
-
-    <!-- Right vertical strip: Annotations / Metadata / Spectrum -->
-    <div class="side-strip side-strip-right">
-      <button id="btn-annotations" class="side-strip-btn" title="Annotations">
-        <span class="side-strip-icon">&#x2630;</span>
-        <span class="side-strip-label">Notes</span>
-      </button>
-      <button id="btn-session-meta" class="side-strip-btn" title="Edit iXML / session metadata">
-        <span class="side-strip-icon">&#x2139;</span>
-        <span class="side-strip-label">Meta</span>
-      </button>
-      <button id="btn-spectrum" class="side-strip-btn" title="Spectrum analyser">
-        <span class="side-strip-icon">&#x223F;</span>
-        <span class="side-strip-label">Spec</span>
-      </button>
-      <button id="btn-vu" class="side-strip-btn" title="Toggle VU meter">
-        <span class="side-strip-icon">&#x25AE;</span>
-        <span class="side-strip-label">VU</span>
-      </button>
-    </div>
   </div>
 
   <!-- Waveform overview / minimap -->
@@ -444,129 +437,36 @@
   <!-- Per-channel VU Meter (shown/hidden by toggle, positioned under spectrogram) -->
   <div id="vu-meter-big" class="vu-meter-big shell-meter"></div>
 
-  <!-- Bottom bar: spectrogram settings (scrollable) -->
-  <div class="bottom-bar shell-settings">
-    <div class="controls-section">
-      <span class="section-label">Audio</span>
-      <div class="control-item gain-control">
-        <label for="audio-gain" title="Playback gain — boost quiet recordings or reduce to recover peaks in 32-bit float files">Gain</label>
-        <input type="range" id="audio-gain" min="-60" max="60" value="0" step="1">
-        <span id="audio-gain-value" class="gain-value">0 dB</span>
-      </div>
-      <div class="control-item">
-        <label for="audio-output">Output</label>
-        <select id="audio-output" title="Audio output device">
-          <option value="">Default</option>
-        </select>
-      </div>
-    </div>
+  <!-- @shared status -->
+  <!-- Status bar: panel toggles at the ends, session facts and messages between. -->
+  <footer class="status shell-status" id="status-bar">
+    <button class="st-toggle" id="btn-browse" data-cmd="view.files" data-only="desktop">Files</button>
+    <button class="st-info" id="file-info-area" title="Session files"><span id="file-info">No session loaded</span><span class="file-info-hint" id="file-info-hint"></span></button>
+    <span class="dim hide-s">Length <span id="duration">0:00</span></span>
+    <span class="dim hide-s" id="playback-format" data-only="desktop" title="Playback format">—</span>
+    <span class="dim hide-s st-cursor" title="Under the pointer"><span id="cursor-freq">— Hz</span><span id="cursor-time"></span></span>
+    <span class="st-msg" id="status" role="status">Ready</span>
+    <span class="st-edit" id="edit-badge" data-only="desktop" style="display:none" title="The file has unsaved edits">
+      <span class="edit-indicator">Edited</span>
+      <button id="btn-save-edits" class="edit-btn edit-btn-save" style="display:none" title="Save changes to the original file">Save</button>
+      <button id="btn-discard-edits" class="edit-btn edit-btn-discard" style="display:none" title="Discard edits and revert to the original">Discard</button>
+    </span>
+    <button class="st-toggle hide-s" id="btn-vu" data-cmd="view.meter">Meter</button>
+    <button class="st-toggle" id="btn-inspector" data-cmd="view.inspector">Inspector</button>
+  </footer>
+  <!-- @end status -->
 
-    <div class="controls-divider"></div>
-
-    <div class="controls-section">
-      <span class="section-label">Spectrogram</span>
-      <div class="control-item gain-control">
-        <label for="spect-gain" title="Spectrogram display brightness (dB offset)">Brightness</label>
-        <input type="range" id="spect-gain" min="0" max="80" value="0" step="1">
-        <span id="spect-gain-value" class="gain-value">0 dB</span>
-      </div>
-      <div class="control-item">
-        <label for="dynamic-range" title="Dynamic range — lower values = higher contrast">Contrast</label>
-        <input type="range" id="dynamic-range" min="30" max="140" value="90" step="5">
-        <span id="range-value">90 dB</span>
-      </div>
-      <div class="control-item">
-        <label for="fft-size" title="Frequency resolution — larger = finer detail but lower time precision">FFT</label>
-        <select id="fft-size">
-          <option value="128">128</option>
-          <option value="256">256</option>
-          <option value="512">512</option>
-          <option value="1024">1024</option>
-          <option value="2048" selected>2048</option>
-          <option value="4096">4096</option>
-          <option value="8192">8192</option>
-          <option value="16384">16384</option>
-          <option value="32768">32768</option>
-        </select>
-      </div>
-      <div class="control-item">
-        <label for="fft-window" title="FFT window function — affects frequency resolution vs spectral leakage tradeoff">Window</label>
-        <select id="fft-window">
-          <option value="hann" selected>Hann</option>
-          <option value="hamming">Hamming</option>
-          <option value="blackman-harris">Blackman-H.</option>
-          <option value="flat-top">Flat Top</option>
-        </select>
-      </div>
-      <div class="control-item">
-        <label for="color-preset" title="Color scheme for spectrogram display">Colors</label>
-        <select id="color-preset">
-          <option value="viridis" selected>Viridis</option>
-          <option value="magma">Magma</option>
-          <option value="inferno">Inferno</option>
-          <option value="grayscale">Grayscale</option>
-          <option value="green">Green</option>
-          <option value="hot">Hot</option>
-        </select>
-      </div>
-      <div class="control-item" id="channel-control" style="display:none;">
-        <label for="channel-select" title="Which audio channel to analyze">Ch</label>
-        <select id="channel-select">
-          <option value="-1">Mix</option>
-        </select>
-      </div>
-    </div>
-
-    <div class="controls-divider"></div>
-
-    <div class="controls-section">
-      <span class="section-label">Frequency</span>
-      <div class="control-item">
-        <label for="min-freq" title="Lowest displayed frequency (Hz)">Min</label>
-        <input type="number" id="min-freq" value="0" min="0" max="48000" step="100">
-      </div>
-      <div class="control-item">
-        <label for="max-freq" title="Highest displayed frequency (Hz)">Max</label>
-        <input type="number" id="max-freq" value="22050" min="500" max="96000" step="500">
-      </div>
-      <div class="control-item">
-        <label for="freq-preset" title="Quick presets for common frequency ranges">Preset</label>
-        <select id="freq-preset">
-          <option value="full">Full</option>
-          <option value="bird">Birds</option>
-          <option value="voice">Voice</option>
-          <option value="low">Low</option>
-          <option value="mid">Mid</option>
-        </select>
-      </div>
-      <div class="control-item">
-        <label for="log-freq" title="Logarithmic frequency scale — better matches human hearing">Log</label>
-        <input type="checkbox" id="log-freq">
-      </div>
-    </div>
-    <div class="bottom-bar-spacer"></div>
-    <div class="bottom-bar-actions">
-      <button id="btn-theme" class="bottom-bar-btn" title="Toggle light/dark theme">&#9789;</button>
-      <button id="btn-shortcuts" class="bottom-bar-btn" title="Keyboard shortcuts">?</button>
-    </div>
-  </div>
-
-  <!-- Status bar -->
-  <div id="status-bar" class="status-bar shell-status">
-    <span id="status">Ready</span>
-  </div>
-
-  <!-- Annotation dialog (appears on selection) -->
+  <!-- Add-region dialog -->
   <div class="annotation-dialog" id="annotation-dialog" style="display: none;">
     <div class="annotation-dialog-header">
-      <span>Add Annotation</span>
+      <span>Add region</span>
       <button id="btn-close-annotation">&times;</button>
     </div>
     <div class="annotation-dialog-body">
       <div class="annotation-time-info" id="annotation-time-info"></div>
       <input type="text" id="annotation-note" placeholder="Note (e.g. wolf howling)" autocomplete="off">
       <div class="annotation-dialog-buttons">
-        <button id="btn-save-annotation" class="primary">Save Annotation</button>
+        <button id="btn-save-annotation" class="primary">Add region</button>
       </div>
     </div>
   </div>
@@ -607,26 +507,5 @@
   </dialog>
 
   <script type="module" src="src/app.js"></script>
-  <script>
-    document.addEventListener('DOMContentLoaded', () => {
-      const audioGain = document.getElementById('audio-gain');
-      const audioGainVal = document.getElementById('audio-gain-value');
-      audioGain.addEventListener('input', () => {
-        audioGainVal.textContent = `+${audioGain.value} dB`;
-      });
-
-      const spectGain = document.getElementById('spect-gain');
-      const spectGainVal = document.getElementById('spect-gain-value');
-      spectGain.addEventListener('input', () => {
-        spectGainVal.textContent = `+${spectGain.value} dB`;
-      });
-
-      const rangeSlider = document.getElementById('dynamic-range');
-      const rangeValue = document.getElementById('range-value');
-      rangeSlider.addEventListener('input', () => {
-        rangeValue.textContent = rangeSlider.value + ' dB';
-      });
-    });
-  </script>
 </body>
 </html>

@@ -82,23 +82,30 @@ Code that must be the same in both apps lives in `shared/` and is copied into ea
 shared/js/*   →  apps/desktop/src/     and  apps/web/js/
 shared/css/*  →  apps/desktop/styles/  and  apps/web/css/
 shared/fonts/*  →  apps/desktop/styles/fonts/  and  apps/web/css/fonts/
+shared/html/*   →  into both index.html files, between marker comments
 ```
 
 - **Edit the file in `shared/`, never the copy.** Then run `node scripts/sync-shared.mjs` (or `npm run sync` in `apps/desktop`).
 - The copies are committed. CI runs `node scripts/sync-shared.mjs --check` and fails if a copy differs from its source.
 - A new shared file that the web app loads must also be added to `APP_SHELL` in `apps/web/sw.js`.
+- Markup that must be identical in both apps is a partial in `shared/html/`. The sync script writes `shared/html/<name>.html` between `<!-- @shared <name> -->` and `<!-- @end <name> -->` in each `index.html`; never edit between those markers. An element one app does not have carries `data-only="desktop"` or `data-only="web"` and is hidden in the other (`<html data-platform>`).
 
 | Shared file | Purpose |
 |--------|---------|
 | `js/commands.js` | The command list (label + shortcut), the menu structure and `CommandRegistry`. Feeds the keyboard handler, the desktop application menu, the web menu bar and the shortcuts dialog. Each app only binds behaviour to command ids; a command an app does not bind is left out of its menus |
-| `js/theme.js` | Theme handling: `data-theme` on `<html>`, stored choice, follows the system until one is made |
+| `js/theme.js` | Theme handling: `data-theme` on `<html>`, stored choice (light, dark, or same as system), follows the system until one is made |
+| `js/readout.js` | The Position and Clock readouts: click (or press G) to type a time, Enter to jump |
 | `js/fft-core.js` | Window functions (Hann, Hamming, Blackman, etc.), Cooley-Tukey radix-2 FFT, magnitude computation |
 | `js/colormaps.js` | Six colormap definitions (viridis, magma, inferno, grayscale, green, hot) and `buildColorLUT()` for 256-entry RGBA lookup tables |
 | `js/ixml.js` | Parses and serializes iXML metadata embedded in WAV files |
 | `js/frm.js` | Parses and serializes Field Recording Metadata (FRM) text sidecar files |
 | `css/tokens.css` | Design tokens: colours for both themes, type, the spectrogram canvas colours |
 | `fonts/InterVariable.woff2` | The Inter typeface (SIL Open Font License, text in `fonts/Inter-LICENSE.txt`), loaded by `tokens.css` |
-| `css/shell.css` | The application shell grid (one fixed row per region), the web menu bar and the shortcuts dialog |
+| `css/shell.css` | The application shell grid (one fixed row per region), the transport, the inspector, the status bar, the web menu bar and the shortcuts dialog |
+| `html/transport.html` | The top bar: two rows of ruled cells (open, export, playback, readouts, speed, gain; selection fields, selection actions, zoom) |
+| `html/display-pane.html` | The inspector's Display tab: spectrogram, frequency, audio device, clock offset and theme settings |
+| `html/status.html` | The status bar: panel toggles, session facts, messages |
+| `html/icons.html` | The SVG icon symbols |
 
 These modules do the same job in both apps but are still separate, diverged copies (candidates for `shared/` later):
 
@@ -111,6 +118,10 @@ These modules do the same job in both apps but are still separate, diverged copi
 ### Commands and menus
 
 `shared/js/commands.js` is the single place where a command's name and shortcut are defined. On desktop the renderer sends the menus it wants to the main process (`set-app-menu`), which builds the native menu, adds the system items (app menu, text editing, window, developer tools) and sends the chosen command id back (`menu-command`). Only Cmd/Ctrl shortcuts are registered with the system; single-key shortcuts stay in the page so they never fire while typing in a text field. On the web the same list renders an in-app menu bar.
+
+Buttons are wired by the registry too: an element with `data-cmd="<id>"` runs that command, and the registry keeps its `disabled` and `aria-pressed` state (and its tooltip, with the shortcut) in step with the command's `enabled` / `checked` / `pressed` functions. `data-cmd-menu="<id> <id> …"` opens those commands as a small menu (the Export cell), and `data-show="enabled"` hides a control while its command is unavailable. State is re-read after every interaction and on a slow tick, so app code does not toggle buttons by hand.
+
+In the interface an annotation is called a **region** (the word Audacity and Reaper users know). The code, the command ids and the JSON file format still say `annotation`.
 
 Element ids are the same in both apps (`btn-export-selection`, `selection-start`, `fft-size`, …), so code and styles can move into `shared/` without translation.
 

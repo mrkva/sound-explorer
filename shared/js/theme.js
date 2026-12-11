@@ -43,10 +43,18 @@ export function initTheme() {
   return getTheme();
 }
 
-/** Store and apply an explicit choice. */
+/** Store and apply a choice: 'light', 'dark', or 'system' to follow the OS again. */
 export function setTheme(theme) {
-  try { localStorage.setItem(KEY, theme); } catch (e) { /* private mode */ }
-  apply(theme);
+  try {
+    if (theme === 'light' || theme === 'dark') localStorage.setItem(KEY, theme);
+    else localStorage.removeItem(KEY);
+  } catch (e) { /* private mode */ }
+  apply(getTheme());
+}
+
+/** What the user chose: 'light', 'dark' or 'system'. */
+export function getThemeChoice() {
+  return stored() || 'system';
 }
 
 export function toggleTheme() {

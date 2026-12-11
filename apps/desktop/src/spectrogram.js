@@ -1399,6 +1399,7 @@ export class SpectrogramRenderer {
   _drawAnnotationRegions(canvasWidth, canvasHeight) {
     if (this.annotations.length === 0) return;
 
+    const t = this._theme;
     const spectWidth = canvasWidth - 60;
     const spectHeight = canvasHeight - 40;
     const viewDuration = this.viewEnd - this.viewStart;
