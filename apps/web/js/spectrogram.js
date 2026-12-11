@@ -551,8 +551,11 @@ export class SpectrogramRenderer {
   }
 
   setView(start, end) {
-    this.viewStart = Math.max(0, start);
-    this.viewEnd = Math.min(this.totalSamples, end);
+    // View bounds must be whole sample frames: a fractional start becomes a
+    // byte offset that is not a multiple of blockAlign, so the PCM is decoded
+    // mid-sample and renders as full-scale noise.
+    this.viewStart = Math.max(0, Math.floor(start));
+    this.viewEnd = Math.min(this.totalSamples, Math.ceil(end));
     this.render();
   }
 
@@ -765,6 +768,9 @@ export class SpectrogramRenderer {
   }
 
   async _readSamplesRange(startSample, endSample, channel) {
+    // Whole frames only — see setView()
+    startSample = Math.floor(startSample);
+    endSample = Math.floor(endSample);
     const numSamples = endSample - startSample;
     const result = new Float32Array(numSamples);
     let outPos = 0;
