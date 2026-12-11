@@ -1,33 +1,46 @@
-## What's New in v0.9.0
+## What's New in v0.10.0
 
-This release fixes several problems that could silently produce a wrong, truncated, or unopenable WAV when working with a folder of continuous recordings, and adds wall-clock range selection. Both apps are affected.
+This release is a redesign of both apps. The desktop app and the web app now share one layout, the same controls and the same keyboard shortcuts, so what you learn in one works in the other. If you know Audacity or Reaper, the screen should read the same way: transport on top, a time ruler above the spectrogram, an overview to scroll with at the bottom.
 
 ### New Features
 
 #### Desktop & Web
-- **Wall-clock range selection** — A new **File / Wall** selector next to the From/To fields lets you type a time of day (`23:00:00` → `03:00:00`) instead of a position within the session. Times map onto the timeline and resolve to the correct day for recordings that run past midnight
-- **RF64 support for files over 4 GB** — Exports larger than 4 GB are written as RF64 (EBU Tech 3306) with a `ds64` chunk, and RF64 files can be opened again in Sound Explorer
-- **Gap reporting** — Loading a folder now reports wall-clock gaps between recordings and overlapping files. Setting a range that spans a gap says how much audio is actually inside it
+- **New layout** — Transport, time readouts and selection fields sit in two rows at the top; settings moved into an inspector on the right with **Regions**, **Metadata**, **Display** and **Analyzer** tabs; a status bar at the bottom shows the session facts and messages
+- **Time ruler and lanes** — The time axis is now a ruler above the spectrogram showing clock time and position together; click or drag on it to move the playhead. Below it, a **Files** lane shows where each recording starts and ends (click one to view it), and a **Regions** lane shows your regions (click one to select it)
+- **Navigator** — The waveform overview at the bottom is now the scrollbar: drag the window to move through the session, drag its edges to zoom, click anywhere to jump there
+- **Position and Clock readouts you can type into** — Click either readout (or press **G**) and type a time to jump to it
+- **Loop is a mode** — The **Loop** button (or **L**) switches looping of the selection on and off. It is off by default
+- **Regions** — Annotations are now called regions (the saved files are unchanged). Press **M** or **Add region** to create one from the selection and type its name straight away; click a name later to rename it. Each region can be shown, exported as WAV or deleted from the list
+- **Menus and shortcuts from one list** — Every command has the same name and the same key in the desktop menu, the web menu bar and the shortcuts dialog
+- **Theme follows the system** — Light or dark is chosen from your system setting until you pick one in **Display**
+- **New typeface** — The interface is set in Inter, with fixed-width figures so times do not jitter
 
-#### Desktop Only
-- **Range entry without a selection** — The From/To fields appear as soon as a folder is loaded, so an exact range can be typed directly instead of dragging a rough selection first
-- **Skipped-file reporting** — Any file dropped for a mismatched sample rate, bit depth or channel count is now named in the status bar
+#### Web Only
+- **Export all regions** — Downloads every region as its own WAV in one ZIP file, together with the region list
+- **Export a single region** from the Regions list
+- **Tag suggestions** — The metadata Tags field suggests tags you have used before
+- **Clock offset** — Correct a recorder clock that was set to the wrong hour (for example UTC); applies to the display, export names and the timecode written into exports
+- **Menu bar** — File, Edit, View, Transport, Regions and Help menus, as in the desktop app
+
+### Changes
+
+- **Making a selection no longer starts playback.** The playhead moves to the start of the selection; press **Space** to play it
+- **Region lists are interchangeable** — Both apps now save the same region list file. The web app still opens lists saved by earlier versions
+- **Zoom controls** — Zoom in and out are next to the navigator; **Fit view** and **Zoom to selection** are in the selection row
 
 ### Bug Fixes
 
-#### Desktop & Web
-- **Fixed file ordering for sessions recorded across midnight** — BWF stores only a time of day, and files were sorted directly on it, so a session running from afternoon into the next morning was assembled rotated: the next day's early files were placed before the previous day's. Files are now ordered by cutting the time-of-day sequence at its largest discontinuity, which recovers the true recording order. This also removes the phantom gap the old ordering invented at the seam
-- **Fixed export timestamps past midnight** — Export filenames and the BWF `OriginationDate` written into exported files now advance to the next day when a selection crosses midnight, instead of using the session's first date throughout
-- **Origination date no longer used for file ordering** — Some recorders stamp the bext date and time when a file is closed rather than opened, which is a whole file ahead of the timecode reference and lands on the wrong day for the file spanning midnight. Ordering now relies on the timecode reference only
+#### Web Only
+- **Fixed playback of multi-file sessions** — Only the first file of a session could be played. Playback, seeking and looping now cover the whole session. Files that differ in sample rate or channel count from the first file are reported and left out of playback
+- **Fixed the clock readout after a gap between recordings** — The readout was calculated from the first file and drifted after a gap; it now reads the clock of the file under the playhead
+- **Regions are cleared when other files are opened** instead of staying at positions that no longer mean anything
 
 #### Desktop Only
-- **Fixed truncated exports longer than about three hours** — A plain WAV header cannot describe more than 4 GB, and the sizes were being clamped to that ceiling. All the audio was written, but players stopped at the 4 GB mark — at 48 kHz / 32-bit float / stereo that is 3:06:25, regardless of how much was selected. Long exports now use RF64 and report their true length
-- **Short reads during export are no longer silent** — If a source file cannot supply its full range, the export reports which file came up short and corrects the header to the real length, instead of quietly writing a shorter file that looks complete
-- **Files with large metadata are no longer dropped** — A WAV whose `data` chunk sits beyond the first megabyte of the file parsed as zero samples and vanished from a multi-file session. The data chunk is now located by seeking through the file
-- **Files skipped for format mismatch are now visible** — A file whose sample rate, bit depth or channel count differs from the rest of the folder was dropped with only a console warning, silently shortening the timeline
+- **Fixed an error when drawing regions** that appeared on every redraw once a region existed
+- **Going to a region now fills the selection fields**, so it can be exported or zoomed like a typed selection
 
-#### Web Only
-- **Fixed opening large recordings** — Files that place their iXML chunk after the audio (common on field recorders) made the parser buffer the file from the start to reach it, pulling multi-gigabyte recordings into memory and hanging the tab. Chunks are now read individually, so header size no longer depends on file size
-- **Fixed exports taking audio from the wrong file** — A selection spanning more than one recording was exported entirely from the first file. Exports now read each file the range covers and join them
-- **Fixed the wall-clock axis across files** — Wall-clock labels were derived from the first file's timestamp plus an offset, so they drifted after the first file boundary. Each position now reads the clock from the file it falls in
-- **Export size warning** — Ranges over 4 GB warn that browsers usually cannot assemble a download that large and point to the desktop app
+### Known Limitations
+
+- The phone layout of the web app is a first pass: the top rows scroll sideways
+- The web app’s help page still uses the old wording (“Annotations”)
+- The web app does not yet load regions stored inside WAV files or in `session.frm.txt`; the desktop app does

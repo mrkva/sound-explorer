@@ -15,11 +15,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Get latest release tag
+      # The notes carry their version in the first heading ("## What's New in
+      # v1.2.3"). Only that release is edited: when the notes for the next
+      # version land on main before its tag, there is nothing to update yet
+      # (the release workflow adds them), and the previous release must keep
+      # its own notes.
+      - name: Find the release these notes belong to
         id: release
         run: |
-          TAG=$(gh release view --json tagName -q '.tagName' 2>/dev/null || true)
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          VERSION=$(sed -n '1s/.*\(v[0-9][0-9.]*\).*/\1/p' RELEASE_NOTES.md)
+          if [ -n "$VERSION" ] && gh release view "$VERSION" --json tagName -q '.tagName' >/dev/null 2>&1; then
+            echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=" >> "$GITHUB_OUTPUT"
+            echo "No release for '$VERSION' yet - nothing to update."
+          fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
