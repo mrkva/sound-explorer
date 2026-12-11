@@ -5,6 +5,8 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
+    "sync": "node ../../scripts/sync-shared.mjs",
+    "check-shared": "node ../../scripts/sync-shared.mjs --check",
     "pack": "electron-builder --dir",
     "clean": "rm -rf dist",
     "predist": "npm run clean",

@@ -891,7 +891,7 @@ export class SpectrogramRenderer {
 
       // Draw channel label
       this.ctx.fillStyle = '#888';
-      this.ctx.font = '11px monospace';
+      this.ctx.font = '11px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
       const labels = ['L', 'R', 'C', 'LFE', 'LS', 'RS'];
       this.ctx.fillText(labels[ch] || `Ch${ch + 1}`, MARGIN_LEFT + 4, yOffset + 14);
     }
@@ -983,7 +983,7 @@ export class SpectrogramRenderer {
     const timeStart = this.viewStart / this.wavInfo.sampleRate;
 
     ctx.fillStyle = '#999999';
-    ctx.font = '11px monospace';
+    ctx.font = '11px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.textAlign = 'center';
 
     const hasWallClock = !!this.wallClockFn;
@@ -1008,10 +1008,10 @@ export class SpectrogramRenderer {
       // Wall clock row below time
       if (hasWallClock) {
         ctx.fillStyle = '#7a9ec2';
-        ctx.font = '10px monospace';
+        ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
         ctx.fillText(this.wallClockFn(t), x, plotH + 34);
         ctx.fillStyle = '#999999';
-        ctx.font = '11px monospace';
+        ctx.font = '11px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
       }
     }
 
@@ -1138,7 +1138,7 @@ export class SpectrogramRenderer {
         const labelX = Math.max(MARGIN_LEFT + 4, x1 + 4);
         if (labelX < rx2 - 20) {
           const label = isActive ? '\u25CF REC' : 'REC';
-          ctx.font = 'bold 11px monospace';
+          ctx.font = 'bold 11px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
           const tw = ctx.measureText(label).width;
           // Label background
           ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
@@ -1159,7 +1159,7 @@ export class SpectrogramRenderer {
         ctx.fillStyle = 'rgba(255, 200, 50, 0.15)';
         ctx.fillRect(Math.max(MARGIN_LEFT, x1), 0, x2 - x1, plotH);
         ctx.fillStyle = '#ffcc33';
-        ctx.font = '10px monospace';
+        ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
         ctx.textAlign = 'left';
         ctx.fillText(ann.note, Math.max(MARGIN_LEFT + 2, x1 + 2), 14);
       }
@@ -1194,7 +1194,7 @@ export class SpectrogramRenderer {
       ctx.setLineDash([]);
 
       // Labels
-      ctx.font = '10px monospace';
+      ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
       const timeSample = this._xToTime(this._cursorX);
       const freq = this._yToFreq(this._cursorY);
 
@@ -1471,6 +1471,8 @@ export class SpectrogramRenderer {
     this._overviewCanvas.width = Math.floor(this._overviewCanvas.clientWidth);
     this._overviewCanvas.height = 30;
     this._drawOverview();
+    // Tell the app the overview is finished (it clears the progress message)
+    if (this.onOverviewProgress) this.onOverviewProgress(null);
   }
 
   _drawOverview() {
@@ -1481,7 +1483,7 @@ export class SpectrogramRenderer {
     const data = this._overviewData;
 
     // Clear
-    const isDark = document.body.classList.contains('dark');
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
     ctx.fillStyle = isDark ? '#111' : '#d8d8d8';
     ctx.fillRect(0, 0, w, h);
 

@@ -1,0 +1,23 @@
+name: Check shared files
+
+# shared/ is the source of truth for code used by both apps; the copies inside
+# apps/desktop and apps/web are committed. This fails when a copy has drifted.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Copies match shared/
+        run: node scripts/sync-shared.mjs --check

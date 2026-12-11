@@ -1,0 +1,153 @@
+/* Sound Explorer — application shell shared by the desktop and web apps.
+ *
+ * SOURCE OF TRUTH: shared/css/shell.css
+ * Copies in apps/desktop/styles/ and apps/web/css/ are written by
+ * `node scripts/sync-shared.mjs` — edit here, never in the copies.
+ *
+ * The shell is one grid with a fixed row for every region. Each region has an
+ * explicit row, so hiding one (no menu bar on desktop, no meter, no settings)
+ * can never shift the others.
+ */
+
+.shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows:
+    [menubar] auto
+    [toolbar] auto
+    [info] auto
+    [main] minmax(0, 1fr)
+    [overview] auto
+    [meter] auto
+    [settings-toggle] auto
+    [settings] auto
+    [status] auto;
+  /* Height comes from each app (desktop: the window; web: #main-ui) */
+  min-height: 0;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.shell > .shell-menubar         { grid-row: menubar; }
+.shell > .shell-toolbar         { grid-row: toolbar; }
+.shell > .shell-info            { grid-row: info; }
+.shell > .shell-main            { grid-row: main; min-height: 0; min-width: 0; }
+.shell > .shell-overview        { grid-row: overview; }
+.shell > .shell-meter           { grid-row: meter; }
+.shell > .shell-settings-toggle { grid-row: settings-toggle; }
+.shell > .shell-settings        { grid-row: settings; }
+.shell > .shell-status          { grid-row: status; }
+
+/* Region edges are the strong rules of the grid */
+.shell > .shell-toolbar,
+.shell > .shell-info { border-bottom: 1px solid var(--rule); }
+.shell > .shell-settings,
+.shell > .shell-status { border-top: 1px solid var(--rule); }
+
+/* ── Menu bar (web; desktop uses the native menu) ───────────────── */
+.shell-menubar {
+  display: flex;
+  align-items: stretch;
+  height: var(--row);
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper);
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+.shell-menubar::-webkit-scrollbar { display: none; }
+
+.menubar-item {
+  flex: none;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  padding: 0 10px;
+  cursor: pointer;
+}
+.menubar-item:hover,
+.menubar-item.open { background: var(--ink); color: var(--paper); }
+
+.menu-popup {
+  position: fixed;
+  z-index: 500;
+  min-width: 260px;
+  max-width: calc(100vw - 8px);
+  overflow-y: auto;
+  padding: 4px 0;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  font-size: 12px;
+}
+.menu-item {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 26px;
+  padding: 0 12px 0 6px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.menu-item:hover:not(:disabled),
+.menu-item:focus-visible { background: var(--ink); color: var(--paper); outline: none; }
+.menu-item:disabled { color: var(--ink-3); opacity: 0.55; cursor: default; }
+.menu-key { padding-left: 24px; color: var(--ink-3); }
+.menu-item:hover:not(:disabled) .menu-key,
+.menu-item:focus-visible .menu-key { color: inherit; }
+.menu-separator { border-top: 1px solid var(--rule-soft); margin: 4px 0; }
+
+/* ── Keyboard-shortcuts dialog (generated from the command list) ── */
+dialog.shortcuts-dialog {
+  margin: auto;
+  padding: 0;
+  width: min(440px, calc(100vw - 24px));
+  max-height: calc(100vh - 48px);
+  border: 1px solid var(--rule);
+  border-radius: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12px;
+  overflow: hidden;
+}
+dialog.shortcuts-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+dialog.shortcuts-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
+.shortcuts-dialog h3 {
+  margin: 0;
+  padding: 0 12px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 700;
+  border-bottom: 1px solid var(--rule);
+}
+.shortcuts-dialog .shortcuts-body { overflow-y: auto; padding: 4px 12px 12px; }
+.shortcuts-dialog table { width: 100%; border-collapse: collapse; }
+.shortcuts-dialog th { text-align: left; font-weight: 700; padding: 12px 0 4px; }
+.shortcuts-dialog td { padding: 4px 0; border-bottom: 1px solid var(--rule-soft); }
+.shortcuts-dialog td:last-child { text-align: right; font-weight: 500; white-space: nowrap; padding-left: 16px; }
+.shortcuts-dialog .shortcuts-foot { border-top: 1px solid var(--rule); display: flex; justify-content: flex-end; }
+.shortcuts-dialog .shortcuts-foot button {
+  height: 32px;
+  padding: 0 16px;
+  border: 0;
+  border-left: 1px solid var(--rule);
+  border-radius: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.shortcuts-dialog .shortcuts-foot button:hover { background: var(--hover); }

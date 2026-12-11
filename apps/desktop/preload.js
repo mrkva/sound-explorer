@@ -22,6 +22,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setupAudioServer: (files, outputRate) => ipcRenderer.invoke('setup-audio-server', files, outputRate),
   onOpenFiles: (callback) => ipcRenderer.on('open-files', (_event, filePaths) => callback(filePaths)),
 
+  // Application menu: the renderer owns the command list and sends the menus it wants
+  setAppMenu: (menus) => ipcRenderer.send('set-app-menu', menus),
+  onMenuCommand: (callback) => ipcRenderer.on('menu-command', (_event, id) => callback(id)),
+
   // File browser
   listDirectory: (dirPath) => ipcRenderer.invoke('list-directory', dirPath),
   renameFile: (oldPath, newName) => ipcRenderer.invoke('rename-file', oldPath, newName),

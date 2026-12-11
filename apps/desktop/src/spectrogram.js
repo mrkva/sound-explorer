@@ -1133,7 +1133,7 @@ export class SpectrogramRenderer {
         ? `Ch ${this.splitChannels[1] + 1} (${channelLabels[this.splitChannels[1]]})`
         : `Ch ${this.splitChannels[1] + 1}`;
 
-      this.ctx.font = '10px monospace';
+      this.ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
       this.ctx.textAlign = 'left';
       // Label A (top)
       this.ctx.fillStyle = t.labelBg;
@@ -1210,7 +1210,7 @@ export class SpectrogramRenderer {
       this.ctx.setLineDash([]);
 
       // Labels
-      this.ctx.font = '10px monospace';
+      this.ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
       const hoverTime = this.canvasXToTime(this._hoverX);
       const hoverFreq = this.canvasYToFreq(this._hoverY);
 
@@ -1320,7 +1320,7 @@ export class SpectrogramRenderer {
       const labelX = Math.max(50 + 4, x1 + 4);
       if (labelX < rx2 - 20) {
         const label = isActive ? '\u25CF REC' : 'REC';
-        ctx.font = 'bold 11px monospace';
+        ctx.font = 'bold 11px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
         const tw = ctx.measureText(label).width;
         ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
         ctx.fillRect(labelX - 2, 5, tw + 4, 14);
@@ -1352,7 +1352,7 @@ export class SpectrogramRenderer {
 
         // File label
         this.ctx.fillStyle = this._theme.fileLabel;
-        this.ctx.font = '9px monospace';
+        this.ctx.font = '9px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
         this.ctx.textAlign = 'left';
         this.ctx.fillText(file.fileName, x + 3, 12);
       }
@@ -1382,7 +1382,7 @@ export class SpectrogramRenderer {
       // Draw label if there's room
       if (barW > 20) {
         this.ctx.fillStyle = this._theme.orange + 'dd';
-        this.ctx.font = '9px sans-serif';
+        this.ctx.font = '9px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
         this.ctx.textAlign = 'left';
         const labelX = x1 + 2;
         const maxW = barW - 4;
@@ -1475,7 +1475,7 @@ export class SpectrogramRenderer {
 
       // Label background
       const label = ann.note;
-      this.ctx.font = '10px sans-serif';
+      this.ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
       const textW = Math.min(this.ctx.measureText(label).width + 8, x2 - x1);
 
       this.ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.7)`;
@@ -1504,7 +1504,7 @@ export class SpectrogramRenderer {
     this.ctx.fillStyle = this._theme.canvasBg;
     this.ctx.fillRect(0, 0, 50, canvasHeight);
     this.ctx.fillStyle = this._theme.axisText;
-    this.ctx.font = '9px monospace';
+    this.ctx.font = '9px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     this.ctx.textAlign = 'right';
     this.ctx.strokeStyle = this._theme.axisGrid;
     this.ctx.lineWidth = 1;
@@ -1591,7 +1591,7 @@ export class SpectrogramRenderer {
     this.ctx.fillStyle = th.canvasBg;
     this.ctx.fillRect(0, axisY, canvasWidth, 40);
     this.ctx.fillStyle = th.axisText;
-    this.ctx.font = '11px monospace';
+    this.ctx.font = '11px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     this.ctx.textAlign = 'center';
 
     const viewDuration = this.viewEnd - this.viewStart;
@@ -1642,9 +1642,9 @@ export class SpectrogramRenderer {
             this.ctx.fillText(this._formatWallTime(wallSec), x, axisY + 18);
           }
           this.ctx.fillStyle = th.dimText;
-          this.ctx.font = '9px monospace';
+          this.ctx.font = '9px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
           this.ctx.fillText(this._formatDuration(t), x, axisY + 32);
-          this.ctx.font = '11px monospace';
+          this.ctx.font = '11px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
         } else {
           this.ctx.fillStyle = th.axisText;
           this.ctx.fillText(this._formatDuration(t), x, axisY + 20);

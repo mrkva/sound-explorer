@@ -10,6 +10,8 @@ import { parseFRM, serializeFRM, autoPopulateFromSession, annotationsToFRM, anno
 import { buildIXML, parseIXML, formDataToIXML, ixmlToFormData, syncPointsToAnnotations } from './ixml.js';
 import { LiveCapture } from './live-capture.js';
 import { VERSION } from './version.js';
+import { CommandRegistry } from './commands.js';
+import { initTheme, toggleTheme, getTheme, onThemeChange } from './theme.js';
 
 class App {
   constructor() {
@@ -699,125 +701,134 @@ class App {
       this._changePlayAsRate(parseFloat(e.target.value));
     });
 
-    // Keyboard shortcuts
-    document.addEventListener('keydown', (e) => {
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') {
-        if (e.key === 'Escape') e.target.blur();
-        return;
-      }
-
-      switch (e.code) {
-        case 'Space':
-          e.preventDefault();
-          this.btnPlay.click();
-          break;
-        case 'ArrowLeft':
-          e.preventDefault();
-          this.engine.seek(this.engine.getCurrentTime() - (e.shiftKey ? 10 : 1));
-          break;
-        case 'ArrowRight':
-          e.preventDefault();
-          this.engine.seek(this.engine.getCurrentTime() + (e.shiftKey ? 10 : 1));
-          break;
-        case 'ArrowUp':
-          e.preventDefault();
-          this._adjustSpectGain(5);
-          break;
-        case 'ArrowDown':
-          e.preventDefault();
-          this._adjustSpectGain(-5);
-          break;
-        case 'Home':
-          e.preventDefault();
-          this.engine.seek(0);
-          break;
-        case 'End':
-          e.preventDefault();
-          this.engine.seek(this.engine.getDuration());
-          break;
-        case 'KeyF':
-          e.preventDefault();
-          this.btnZoomFit.click();
-          break;
-        case 'KeyS':
-          e.preventDefault();
-          this._zoomToSelection();
-          break;
-        case 'KeyG':
-          e.preventDefault();
-          // Open inline editor: wall clock cell if session has timecode, else position
-          {
-            const hasWall = this.session?.sessionStartTime !== null &&
-                            this.session?.sessionStartTime !== undefined;
-            const cell = hasWall ? this.wallTimeGroup : this.posCell;
-            cell.dispatchEvent(new MouseEvent('dblclick'));
-          }
-          break;
-        case 'Equal':
-        case 'NumpadAdd':
-          e.preventDefault();
-          this.btnZoomIn.click();
-          break;
-        case 'Minus':
-        case 'NumpadSubtract':
-          e.preventDefault();
-          this.btnZoomOut.click();
-          break;
-        case 'KeyT':
-          e.preventDefault();
-          this._trimSelection();
-          break;
-        case 'KeyU':
-          e.preventDefault();
-          if (this.spectrogram.trimStart != null) this._untrimSession();
-          break;
-        case 'KeyB':
-          e.preventDefault();
-          if (this._browserPanel.classList.contains('open')) {
-            this._closeBrowser();
-          } else if (this._browserPath) {
-            this._backToBrowser();
-          }
-          break;
-        case 'Escape':
-          e.preventDefault();
-          this.spectrogram.selectionStart = null;
-          this.spectrogram.selectionEnd = null;
-          this.spectrogram.draw();
-          this._onSelectionCleared();
-          break;
-      }
-    });
-
-    // Shortcuts modal
-    const shortcutsModal = document.getElementById('shortcuts-modal');
-    document.getElementById('btn-shortcuts').addEventListener('click', () => {
-      shortcutsModal.style.display = 'flex';
-    });
-    document.getElementById('btn-close-shortcuts').addEventListener('click', () => {
-      shortcutsModal.style.display = 'none';
-    });
-    shortcutsModal.addEventListener('click', (e) => {
-      if (e.target === shortcutsModal) shortcutsModal.style.display = 'none';
-    });
-
-    // Theme toggle
+    // Theme (shared module: data-theme on <html>, follows the system until chosen)
     const btnTheme = document.getElementById('btn-theme');
-    const savedTheme = localStorage.getItem('theme') || 'dark';
-    document.documentElement.setAttribute('data-theme', savedTheme);
-    btnTheme.textContent = savedTheme === 'light' ? '\u2600' : '\u263D';
-    btnTheme.addEventListener('click', () => {
-      const current = document.documentElement.getAttribute('data-theme');
-      const next = current === 'light' ? 'dark' : 'light';
-      document.documentElement.setAttribute('data-theme', next);
-      localStorage.setItem('theme', next);
-      btnTheme.textContent = next === 'light' ? '\u2600' : '\u263D';
+    const syncTheme = (theme) => {
+      btnTheme.textContent = theme === 'light' ? '☀' : '☽';
       // Refresh spectrogram canvas colors
       if (this.spectrogram) {
         this.spectrogram._refreshThemeColors();
         this.spectrogram.draw();
       }
+    };
+    onThemeChange(syncTheme);
+    syncTheme(initTheme());
+
+    this._initCommands();
+    btnTheme.addEventListener('click', () => this.commands.run('view.darkTheme'));
+    document.getElementById('btn-shortcuts').addEventListener('click', () => this.commands.run('help.shortcuts'));
+    document.getElementById('btn-close-shortcuts').addEventListener('click', () => {
+      document.getElementById('shortcuts-dialog').close();
     });
+  }
+
+  /**
+   * Commands: one list (src/commands.js, shared with the web app) feeds the
+   * application menu, the keyboard and the shortcuts dialog. This only supplies
+   * behaviour, and calls the same code the toolbar buttons do.
+   */
+  _initCommands() {
+    const hasSession = () => !!this.session;
+    const isLive = () => !!(this._liveCapture && this._liveCapture.isCapturing);
+    const hasSel = () => hasSession() && !!this._pendingSelection;
+    const trimmed = () => this.spectrogram.trimStart != null;
+    const speed = () => parseFloat(this.outputSampleRateSelect.value) || 1;
+    const browserOpen = () => this._browserPanel.classList.contains('open');
+    const sidebarShows = (tab) =>
+      this.annotationsSidebar.classList.contains('open') &&
+      this.annotationsSidebar.querySelector('.sidebar-tab.active')?.dataset.tab === tab;
+    const seekBy = (delta) => this.engine.seek(this.engine.getCurrentTime() + delta);
+
+    const api = window.electronAPI;
+    const c = this.commands = new CommandRegistry({
+      native: api && api.setAppMenu ? { setMenu: (menus) => api.setAppMenu(menus), onCommand: (fn) => api.onMenuCommand(fn) } : null,
+    });
+
+    c.bindAll({
+      'file.openFiles':      { run: () => this._openFiles() },
+      'file.openFolder':     { run: () => this._openFolder() },
+      'file.exportWav':      { run: () => this._exportSelectionAsWav(), enabled: () => hasSel() || (hasSession() && trimmed()) },
+      'file.exportWavSpeed': { run: () => this._exportSelectionSlowed(), enabled: () => hasSel() && speed() !== 1 },
+      'file.exportImage':    { run: () => this._exportSpectrogramPNG(), enabled: () => hasSession() || isLive() },
+      'file.liveInput':      { run: () => document.getElementById('btn-live-input').click(), checked: isLive },
+      'file.record':         { run: () => this._toggleLiveRecord(), enabled: isLive, checked: () => !!this._liveCapture?.isRecording },
+      'file.saveRecording':  { run: () => this._saveLiveRecording(), enabled: () => !!this._liveRecordingBlob },
+
+      'edit.clearSelection': {
+        run: () => {
+          this.spectrogram.selectionStart = null;
+          this.spectrogram.selectionEnd = null;
+          this.spectrogram.draw();
+          this._onSelectionCleared();
+        },
+      },
+      'edit.goTo': {
+        // Open the inline editor: the clock cell if the session has timecode, else position
+        run: () => {
+          const hasWall = this.session.sessionStartTime !== null && this.session.sessionStartTime !== undefined;
+          (hasWall ? this.wallTimeGroup : this.posCell).dispatchEvent(new MouseEvent('dblclick'));
+        },
+        enabled: hasSession,
+      },
+
+      'view.zoomIn':         { run: () => this.btnZoomIn.click(), enabled: hasSession },
+      'view.zoomOut':        { run: () => this.btnZoomOut.click(), enabled: hasSession },
+      'view.zoomFit':        { run: () => this.btnZoomFit.click(), enabled: hasSession },
+      'view.zoomSelection':  { run: () => this._zoomToSelection(), enabled: hasSel },
+      'view.focusSelection': { run: () => this._trimSelection(), enabled: hasSel },
+      'view.showAll':        { run: () => this._untrimSession(), enabled: () => hasSession() && trimmed() },
+      'view.brighter':       { run: () => this._adjustSpectGain(5) },
+      'view.darker':         { run: () => this._adjustSpectGain(-5) },
+      'view.files':          { run: () => document.getElementById('btn-browse').click(), checked: browserOpen },
+      'view.annotations':    { run: () => this._toggleSidebar('annotations'), enabled: hasSession, checked: () => sidebarShows('annotations') },
+      'view.metadata':       { run: () => this._openFRMModal(), enabled: hasSession, checked: () => sidebarShows('metadata') },
+      'view.spectrum':       { run: () => this._toggleSidebar('spectrum'), enabled: () => hasSession() || isLive(), checked: () => sidebarShows('spectrum') },
+      'view.meter':          { run: () => this._toggleBigVU(), checked: () => this._bigVUVisible },
+      'view.darkTheme':      { run: () => toggleTheme(), checked: () => getTheme() === 'dark' },
+
+      'transport.playPause': { run: () => this.btnPlay.click(), enabled: hasSession },
+      'transport.stop':      { run: () => this.btnStop.click(), enabled: hasSession },
+      'transport.start':     { run: () => this.engine.seek(0), enabled: hasSession },
+      'transport.end':       { run: () => this.engine.seek(this.engine.getDuration()), enabled: hasSession },
+      'transport.back1':     { run: () => seekBy(-1), enabled: hasSession },
+      'transport.forward1':  { run: () => seekBy(1), enabled: hasSession },
+      'transport.back10':    { run: () => seekBy(-10), enabled: hasSession },
+      'transport.forward10': { run: () => seekBy(10), enabled: hasSession },
+
+      'annotations.add':       { run: () => document.getElementById('btn-annotate-selection').click(), enabled: hasSel },
+      'annotations.exportAll': { run: () => this._exportAllAnnotationsAsWav(), enabled: () => hasSession() && this.annotations.length > 0 },
+      'annotations.save':      { run: () => this._exportAnnotations(), enabled: () => hasSession() && this.annotations.length > 0 },
+      'annotations.load':      { run: () => this._loadAnnotations(), enabled: hasSession },
+
+      'process.normalize':   { run: () => this._browserNormalizeBtn.click(), enabled: () => !this._browserNormalizeBtn.disabled },
+
+      'help.shortcuts':      { run: () => this._showShortcuts() },
+    });
+
+    c.attachKeyboard();
+
+    // The native menu shows enabled / checked state, so tell it when things may
+    // have changed. The registry only resends when the result actually differs.
+    for (const type of ['pointerup', 'keyup', 'change']) {
+      window.addEventListener(type, () => c.refresh(), true);
+    }
+  }
+
+  _showShortcuts() {
+    const dialog = document.getElementById('shortcuts-dialog');
+    this.commands.fillShortcutsTable(document.getElementById('shortcuts-table'), [
+      ['File browser', [
+        ['Rename selected file', 'F2'],
+      ]],
+      ['Mouse and trackpad', [
+        ['Select a time range', 'Drag'],
+        ['Pan the view', 'Right-drag'],
+        ['Pan in time', 'Scroll sideways'],
+        ['Zoom at the pointer', 'Pinch or Ctrl + scroll'],
+        ['Open WAV files', 'Drag and drop'],
+      ]],
+    ]);
+    if (!dialog.open) dialog.showModal();
   }
 
   _setupDragAndDrop() {
@@ -2376,6 +2387,8 @@ class App {
 
   _setStatus(text) {
     this.statusDisplay.textContent = text;
+    // Status changes mark most state changes — keep the application menu in step
+    this.commands?.refresh();
   }
 
   // ── Output sample rate (decimation for ultrasonic content) ─────────
@@ -2617,7 +2630,7 @@ class App {
       // Grid
       ctx.strokeStyle = 'rgba(255,255,255,0.08)';
       ctx.lineWidth = 1;
-      ctx.font = '9px -apple-system, sans-serif';
+      ctx.font = '9px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
       ctx.fillStyle = 'rgba(255,255,255,0.3)';
@@ -2807,7 +2820,7 @@ class App {
 
     ctx.strokeStyle = 'rgba(255,255,255,0.08)';
     ctx.lineWidth = 1;
-    ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.fillStyle = 'rgba(255,255,255,0.45)';
 
     const freqTicks = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000];
@@ -2842,7 +2855,7 @@ class App {
       const ly = pad.top + plotH + pad.bottom;
       ctx.strokeStyle = 'rgba(255,255,255,0.1)';
       ctx.beginPath(); ctx.moveTo(pad.left, ly); ctx.lineTo(pad.left + plotW, ly); ctx.stroke();
-      ctx.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.font = '11px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'left';
       lines.forEach((line, i) => {
@@ -2875,7 +2888,7 @@ class App {
         textOffsetX = logoPad + logoSize + 6;
       }
       ctx.fillStyle = 'rgba(255,255,255,0.35)';
-      ctx.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.font = '11px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'left';
       ctx.fillText('Sound Explorer', textOffsetX, by + brandH / 2);
@@ -2934,7 +2947,7 @@ class App {
     ctx.fillStyle = '#999';
     ctx.strokeStyle = '#555';
     ctx.lineWidth = 1;
-    ctx.font = '10px monospace';
+    ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
 
@@ -2949,20 +2962,20 @@ class App {
         const wallSec = this.session.toWallClock(t);
         if (wallSec !== null) {
           ctx.fillStyle = '#7a9ec2';
-          ctx.font = '9px monospace';
+          ctx.font = '9px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
           ctx.fillText(this._formatHMS(wallSec), x, marginT + plotH + 22);
           ctx.fillStyle = '#999';
-          ctx.font = '10px monospace';
+          ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
         }
       }
     }
     const timeLabelY = hasWallClock ? marginT + plotH + 40 : marginT + plotH + 28;
     ctx.fillStyle = 'rgba(255,255,255,0.5)';
-    ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.fillText(hasWallClock ? 'Time / Wall Clock' : 'Time', marginL + plotW / 2, timeLabelY);
 
     ctx.fillStyle = '#999';
-    ctx.font = '10px monospace';
+    ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
     const numFreqTicks = Math.max(2, Math.floor(plotH / 60));
@@ -2987,7 +3000,7 @@ class App {
 
     ctx.save();
     ctx.fillStyle = 'rgba(255,255,255,0.5)';
-    ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = '10px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.translate(12, marginT + plotH / 2);
     ctx.rotate(-Math.PI / 2);
     ctx.textAlign = 'center';
@@ -3012,7 +3025,7 @@ class App {
       textOffsetX = logoPad + logoSize + 6;
     }
     ctx.fillStyle = 'rgba(255,255,255,0.35)';
-    ctx.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = '11px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.fillText('Sound Explorer', textOffsetX, by + brandH / 2);

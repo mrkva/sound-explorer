@@ -76,17 +76,43 @@ sound-explorer/
 
 ## Shared code
 
-Both apps use the same core modules, kept as local copies (not shared via npm):
+Code that must be the same in both apps lives in `shared/` and is copied into each app by a small script. There is no bundler: the web app stays a plain static folder and the desktop app needs no build step.
+
+```
+shared/js/*   →  apps/desktop/src/     and  apps/web/js/
+shared/css/*  →  apps/desktop/styles/  and  apps/web/css/
+shared/fonts/*  →  apps/desktop/styles/fonts/  and  apps/web/css/fonts/
+```
+
+- **Edit the file in `shared/`, never the copy.** Then run `node scripts/sync-shared.mjs` (or `npm run sync` in `apps/desktop`).
+- The copies are committed. CI runs `node scripts/sync-shared.mjs --check` and fails if a copy differs from its source.
+- A new shared file that the web app loads must also be added to `APP_SHELL` in `apps/web/sw.js`.
+
+| Shared file | Purpose |
+|--------|---------|
+| `js/commands.js` | The command list (label + shortcut), the menu structure and `CommandRegistry`. Feeds the keyboard handler, the desktop application menu, the web menu bar and the shortcuts dialog. Each app only binds behaviour to command ids; a command an app does not bind is left out of its menus |
+| `js/theme.js` | Theme handling: `data-theme` on `<html>`, stored choice, follows the system until one is made |
+| `js/fft-core.js` | Window functions (Hann, Hamming, Blackman, etc.), Cooley-Tukey radix-2 FFT, magnitude computation |
+| `js/colormaps.js` | Six colormap definitions (viridis, magma, inferno, grayscale, green, hot) and `buildColorLUT()` for 256-entry RGBA lookup tables |
+| `js/ixml.js` | Parses and serializes iXML metadata embedded in WAV files |
+| `js/frm.js` | Parses and serializes Field Recording Metadata (FRM) text sidecar files |
+| `css/tokens.css` | Design tokens: colours for both themes, type, the spectrogram canvas colours |
+| `fonts/InterVariable.woff2` | The Inter typeface (SIL Open Font License, text in `fonts/Inter-LICENSE.txt`), loaded by `tokens.css` |
+| `css/shell.css` | The application shell grid (one fixed row per region), the web menu bar and the shortcuts dialog |
+
+These modules do the same job in both apps but are still separate, diverged copies (candidates for `shared/` later):
 
 | Module | Purpose |
 |--------|---------|
-| `fft-core.js` | Window functions (Hann, Hamming, Blackman, etc.), Cooley-Tukey radix-2 FFT, magnitude computation |
-| `colormaps.js` | Six colormap definitions (viridis, magma, inferno, grayscale, green, hot) and `buildColorLUT()` for 256-entry RGBA lookup tables |
 | `fft-worker.js` | Web Worker: receives PCM data, applies windowing, computes FFT, returns magnitude spectra in dB |
 | `render-worker.js` | Web Worker: converts FFT magnitudes to spectrogram pixels via colormap LUT, returns ImageBitmap |
-| `ixml.js` | Parses and serializes iXML metadata embedded in WAV files |
-| `frm.js` | Parses and serializes Field Recording Metadata (FRM) text sidecar files |
 | `live-capture.js` | Captures live audio via `getUserMedia` + AudioWorklet (ScriptProcessor fallback), ring buffer for spectrogram, optional recording to WAV |
+
+### Commands and menus
+
+`shared/js/commands.js` is the single place where a command's name and shortcut are defined. On desktop the renderer sends the menus it wants to the main process (`set-app-menu`), which builds the native menu, adds the system items (app menu, text editing, window, developer tools) and sends the chosen command id back (`menu-command`). Only Cmd/Ctrl shortcuts are registered with the system; single-key shortcuts stay in the page so they never fire while typing in a text field. On the web the same list renders an in-app menu bar.
+
+Element ids are the same in both apps (`btn-export-selection`, `selection-start`, `fft-size`, …), so code and styles can move into `shared/` without translation.
 
 ## Desktop app modules
 
@@ -233,8 +259,9 @@ The spectrogram live renderer uses:
 
 ## Theming
 
-Both apps use CSS custom properties for dark/light themes:
-- `:root` -- dark theme (default)
-- `[data-theme="light"]` -- light theme
-- `--canvas-*` variables read by JavaScript for canvas drawing colors
+Both apps take their colours from `shared/css/tokens.css`:
+- `:root` -- light theme; `:root[data-theme="dark"]` -- dark theme
+- With no stored choice the theme follows the operating system (`shared/js/theme.js`); a small inline script in each `index.html` sets it before first paint
+- `--canvas-*` variables are read by JavaScript for canvas drawing colours; the spectrogram canvas is dark in both themes
+- Each app's `main.css` still uses its older colour names, mapped onto the tokens in a block at the top of the file
 - Theme preference saved to `localStorage`
