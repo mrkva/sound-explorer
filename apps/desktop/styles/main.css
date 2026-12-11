@@ -133,41 +133,8 @@ button.primary:hover { background: var(--btn-primary-hover); }
 #spectrogram {
   display: block;
   width: 100%;
-  height: calc(100% - 10px);
+  height: 100%;
   cursor: crosshair;
-}
-
-/* ── Time scrollbar ───────────────────────────────────────────────── */
-.time-scrollbar {
-  position: absolute;
-  bottom: 0;
-  left: 50px;
-  right: 10px;
-  height: 10px;
-  background: rgba(255, 255, 255, 0.08);
-  border-radius: var(--radius);
-  cursor: pointer;
-  z-index: 5;
-}
-
-.time-scrollbar-thumb {
-  position: absolute;
-  top: 1px;
-  height: 8px;
-  min-width: 30px;
-  background: rgba(255, 255, 255, 0.3);
-  border-radius: var(--radius);
-  cursor: grab;
-  transition: background 0.15s;
-}
-
-.time-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.5);
-}
-
-.time-scrollbar-thumb:active {
-  background: rgba(255, 255, 255, 0.6);
-  cursor: grabbing;
 }
 
 /* ── Playback format info ─────────────────────────────────────────── */
@@ -912,21 +879,6 @@ button.primary:hover { background: var(--btn-primary-hover); }
 .frm-channel-entry span { min-width: 24px; text-align: right; }
 .frm-channel-entry .frm-ch-label { flex: 1; }
 .frm-channel-entry .frm-ch-source { width: 80px; }
-
-/* --- Waveform overview / minimap --- */
-#overview-canvas {
-  width: 100%;
-  height: 30px;
-  flex-shrink: 0;
-  cursor: pointer;
-  border-top: 1px solid var(--border);
-  background: var(--bg-tertiary);
-  visibility: hidden;
-}
-
-#overview-canvas.visible {
-  visibility: visible;
-}
 
 /* --- Keyboard focus indicators --- */
 button:focus-visible,

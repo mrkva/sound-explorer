@@ -95,6 +95,7 @@ shared/html/*   →  into both index.html files, between marker comments
 | `js/commands.js` | The command list (label + shortcut), the menu structure and `CommandRegistry`. Feeds the keyboard handler, the desktop application menu, the web menu bar and the shortcuts dialog. Each app only binds behaviour to command ids; a command an app does not bind is left out of its menus |
 | `js/theme.js` | Theme handling: `data-theme` on `<html>`, stored choice (light, dark, or same as system), follows the system until one is made |
 | `js/readout.js` | The Position and Clock readouts: click (or press G) to type a time, Enter to jump |
+| `js/timeline.js` | The time ruler, the Files and Regions lanes above the spectrogram, and the navigator below it (overview with a draggable, resizable window that replaces the scrollbar). See "Timeline" below |
 | `js/fft-core.js` | Window functions (Hann, Hamming, Blackman, etc.), Cooley-Tukey radix-2 FFT, magnitude computation |
 | `js/colormaps.js` | Six colormap definitions (viridis, magma, inferno, grayscale, green, hot) and `buildColorLUT()` for 256-entry RGBA lookup tables |
 | `js/ixml.js` | Parses and serializes iXML metadata embedded in WAV files |
@@ -104,6 +105,8 @@ shared/html/*   →  into both index.html files, between marker comments
 | `css/shell.css` | The application shell grid (one fixed row per region), the transport, the inspector, the status bar, the web menu bar and the shortcuts dialog |
 | `html/transport.html` | The top bar: two rows of ruled cells (open, export, playback, readouts, speed, gain; selection fields, selection actions, zoom) |
 | `html/display-pane.html` | The inspector's Display tab: spectrogram, frequency, audio device, clock offset and theme settings |
+| `html/timeline.html` | The ruler and the two lanes (gutter label + track each) |
+| `html/navigator.html` | The navigator row: zoom out / zoom in in the gutter, the overview canvas and its window |
 | `html/status.html` | The status bar: panel toggles, session facts, messages |
 | `html/icons.html` | The SVG icon symbols |
 
@@ -114,6 +117,18 @@ These modules do the same job in both apps but are still separate, diverged copi
 | `fft-worker.js` | Web Worker: receives PCM data, applies windowing, computes FFT, returns magnitude spectra in dB |
 | `render-worker.js` | Web Worker: converts FFT magnitudes to spectrogram pixels via colormap LUT, returns ImageBitmap |
 | `live-capture.js` | Captures live audio via `getUserMedia` + AudioWorklet (ScriptProcessor fallback), ring buffer for spectrogram, optional recording to WAV |
+
+### Timeline
+
+The centre column of both apps is `section.center`: timeline (ruler, Files lane, Regions lane), the spectrogram canvas, the navigator. The canvas holds only the spectrogram and the frequency axis; the time axis is the ruler, and file and region names are in the lanes (the canvas keeps the file boundary lines and the region tint).
+
+- The frequency axis is 50 px wide in both renderers (`AXIS_W` on desktop, `MARGIN_LEFT` on web) and equals `--gut` in `shell.css`, so ruler, lanes, plot and navigator share one time scale. Change the three together.
+- `Timeline` knows nothing about either app. Each `app.js` gives it an adapter in **seconds** (`view`, `setView`, `playhead`, `seek`, `selection`, `files`, `regions`, `showFile`, `showRegion`, `live`); the web app converts from samples there. The list is at the top of `timeline.js`.
+- Nothing notifies the timeline. Once per animation frame it compares a small snapshot of that state and redraws only what changed (ruler canvas, lane cells, playhead, selection, navigator window).
+- With timecode the ruler ticks sit on round times of day and the position is the second line; each file places its own ticks, so gaps between files are handled. Without timecode it shows position only; in live mode it counts back from "now".
+- The renderers still compute and draw the overview waveform into `#overview-canvas` (`setOverviewCanvas`, `computeOverview`); the view window and all pointer handling on it belong to the timeline.
+
+The two `spectrogram.js` files are still separate (seconds and a per-view bitmap on desktop, samples and a tile cache on web). They now share the plot geometry and neither draws a time axis; merging the renderers themselves is not done.
 
 ### Commands and menus
 

@@ -12,6 +12,7 @@ import { LiveCapture } from './live-capture.js';
 import { CommandRegistry } from './commands.js';
 import { initTheme, setTheme, toggleTheme, getTheme, getThemeChoice, onThemeChange } from './theme.js';
 import { editableReadout } from './readout.js';
+import { Timeline } from './timeline.js';
 
 class App {
   constructor() {
@@ -49,6 +50,7 @@ class App {
     this._initUI();
     this._initDragDrop();
     this._initCommands();
+    this._initTimeline();
     this._initAudioCallbacks();
     this._applyVersion();
     this._initFullscreen();
@@ -497,6 +499,84 @@ class App {
     // Buttons show enabled / pressed state. The registry re-reads it after
     // every interaction and on a slow tick, and only touches what changed.
     c.autoRefresh();
+  }
+
+  /**
+   * Ruler, Files and Regions lanes, and the navigator (js/timeline.js, shared
+   * with the desktop app). The web app counts in samples; the timeline is
+   * given seconds through this adapter.
+   */
+  _initTimeline() {
+    const isLive = () => !!(this._liveCapture && this._liveCapture.isCapturing);
+    const rate = () => this.wavInfos[0].sampleRate;
+    let filesFor = null, files = [];
+    this.timeline = new Timeline({
+      view: () => {
+        if (isLive()) return { start: 0, end: 1, total: 1 };
+        if (!this._hasFile()) return null;
+        const sp = this.spectrogram, sr = rate();
+        return {
+          start: sp.viewStart / sr, end: sp.viewEnd / sr, total: sp.totalSamples / sr,
+          min: (sp.trimStart ?? 0) / sr, max: (sp.trimEnd ?? sp.totalSamples) / sr,
+        };
+      },
+      setView: (start, end) => this.spectrogram.setView(start * rate(), end * rate()),
+      playhead: () => (this._hasFile() ? this.audio.getCurrentTime() : null),
+      seek: (t) => {
+        this.audio.seek(t);
+        this.spectrogram.updatePlaybackCursor(this.audio.getCurrentTime());
+        this._updateInfoStrip();
+      },
+      selection: () => {
+        const sp = this.spectrogram;
+        return sp.selectionStart !== null && sp.selectionEnd !== null
+          ? { start: sp.selectionStart / rate(), end: sp.selectionEnd / rate() } : null;
+      },
+      files: () => {
+        const list = this.spectrogram.files || [];
+        if (filesFor !== list) {
+          filesFor = list;
+          files = list.map(f => ({
+            name: f.fileName,
+            start: f._timelineOffset / f.sampleRate,
+            end: f._timelineOffset / f.sampleRate + f.duration,
+            clock: f._wallClockStart === null || f._wallClockStart === undefined
+              ? null : f._wallClockStart + (f._dayOffset || 0) * 86400,
+          }));
+        }
+        return files;
+      },
+      regions: () => this.annotations.map(a => ({ label: a.note, start: a.sessionStart / rate(), end: a.sessionEnd / rate() })),
+      showFile: (i) => {
+        const f = this.spectrogram.files[i];
+        this.spectrogram.setView(f._timelineOffset, f._timelineOffset + f.duration * f.sampleRate);
+      },
+      showRegion: (i) => this._showRegion(i),
+      live: () => (isLive() ? this.spectrogram._liveViewSeconds || 10 : 0),
+    }, {
+      ruler: document.getElementById('tl-ruler'),
+      rulerGutter: document.getElementById('tl-ruler-gut'),
+      files: document.getElementById('tl-files'),
+      regions: document.getElementById('tl-regions'),
+      navTrack: document.getElementById('nav-track'),
+      navWindow: document.getElementById('nav-win'),
+    });
+  }
+
+  /** Bring a region into view, select it and put the playhead at its start. */
+  _showRegion(index) {
+    const ann = this.annotations[index];
+    if (!ann || !this._hasFile()) return;
+    const sp = this.spectrogram;
+    const padding = Math.max(2 * this.wavInfos[0].sampleRate, (ann.sessionEnd - ann.sessionStart) * 0.2);
+    sp.selectionStart = ann.sessionStart;
+    sp.selectionEnd = ann.sessionEnd;
+    sp.setView(ann.sessionStart - padding, ann.sessionEnd + padding);
+    this._updateSelectionUI(ann.sessionStart, ann.sessionEnd);
+    const t = ann.sessionStart / this.wavInfos[0].sampleRate;
+    this.audio.seek(t);
+    sp.updatePlaybackCursor(this.audio.getCurrentTime());
+    this._updateInfoStrip();
   }
 
   _hasFile() {

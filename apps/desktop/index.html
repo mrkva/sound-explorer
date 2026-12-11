@@ -94,9 +94,7 @@
       <button class="tcell tbtn" id="btn-trim-selection" data-cmd="view.focusSelection">Trim view</button>
       <button class="tcell tbtn" id="btn-untrim" data-cmd="view.showAll" data-show="enabled">Show all</button>
       <div class="tcell fill fill-b"></div>
-      <button class="tcell tbtn sq" id="btn-zoom-out" data-cmd="view.zoomOut" aria-label="Zoom out">−</button>
-      <button class="tcell tbtn sq" id="btn-zoom-in" data-cmd="view.zoomIn" aria-label="Zoom in">+</button>
-      <button class="tcell tbtn t-fit" id="btn-zoom-fit" data-cmd="view.zoomFit">Fit</button>
+      <button class="tcell tbtn t-fit" id="btn-zoom-fit" data-cmd="view.zoomFit">Fit view</button>
     </div>
   </header>
   <!-- @end transport -->
@@ -132,12 +130,28 @@
       <div class="browser-status" id="browser-status"></div>
     </div>
 
-    <!-- Spectrogram area -->
+    <!-- Centre column: ruler and lanes / spectrogram / navigator -->
+    <section class="center" id="center">
+    <!-- @shared timeline -->
+    <!-- Time ruler and lanes above the spectrogram (shared/js/timeline.js fills them). -->
+    <div class="tl" id="timeline">
+      <div class="tl-row tl-ruler">
+        <div class="tl-gut" id="tl-ruler-gut"><span class="tl-l1">Clock</span><span class="tl-l2">Position</span></div>
+        <div class="tl-track" id="tl-ruler" title="Click to move the playhead"><canvas></canvas><div class="tl-sel" hidden></div><div class="tl-head" hidden></div></div>
+      </div>
+      <div class="tl-row tl-lane">
+        <div class="tl-gut">Files</div>
+        <div class="tl-track" id="tl-files"></div>
+      </div>
+      <div class="tl-row tl-lane">
+        <div class="tl-gut">Regions</div>
+        <div class="tl-track" id="tl-regions"></div>
+      </div>
+    </div>
+    <!-- @end timeline -->
+
     <div class="spectrogram-container">
       <canvas id="spectrogram"></canvas>
-      <div id="time-scrollbar" class="time-scrollbar" style="display: none;">
-        <div id="time-scrollbar-thumb" class="time-scrollbar-thumb"></div>
-      </div>
 
       <!-- Computing overlay -->
       <div class="computing-overlay" id="computing-overlay" style="display: none;">
@@ -178,6 +192,15 @@
         </p>
       </div>
     </div>
+
+    <!-- @shared navigator -->
+    <!-- Navigator: the whole session, with the visible part as a window to drag or resize. -->
+    <div class="tl-row tl-nav" id="navigator">
+      <div class="tl-gut tl-zoom"><button id="btn-zoom-out" data-cmd="view.zoomOut" aria-label="Zoom out">−</button><button id="btn-zoom-in" data-cmd="view.zoomIn" aria-label="Zoom in">+</button></div>
+      <div class="tl-track" id="nav-track"><canvas id="overview-canvas"></canvas><div class="nav-win" id="nav-win" hidden><i class="l"></i><i class="r"></i></div></div>
+    </div>
+    <!-- @end navigator -->
+    </section>
 
     <!-- Inspector: Regions / Metadata / Display / Analyzer -->
     <div class="app-sidebar" id="app-sidebar">
@@ -431,8 +454,6 @@
     </div>
   </div>
 
-  <!-- Waveform overview / minimap -->
-  <canvas id="overview-canvas" class="shell-overview" height="30"></canvas>
 
   <!-- Per-channel VU Meter (shown/hidden by toggle, positioned under spectrogram) -->
   <div id="vu-meter-big" class="vu-meter-big shell-meter"></div>

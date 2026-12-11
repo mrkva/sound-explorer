@@ -962,21 +962,6 @@ body {
   color: #d94444;
 }
 
-/* --- Waveform overview / minimap --- */
-#overview-canvas {
-  width: 100%;
-  height: 30px;
-  flex-shrink: 0;
-  cursor: pointer;
-  border-top: 1px solid var(--border);
-  background: var(--bg-tertiary);
-  visibility: hidden;
-}
-
-#overview-canvas.visible {
-  visibility: visible;
-}
-
 /* --- Keyboard focus indicators --- */
 .btn:focus-visible,
 .select:focus-visible,

@@ -13,6 +13,7 @@ import { VERSION } from './version.js';
 import { CommandRegistry } from './commands.js';
 import { initTheme, setTheme, toggleTheme, getTheme, getThemeChoice, onThemeChange } from './theme.js';
 import { editableReadout } from './readout.js';
+import { Timeline } from './timeline.js';
 
 class App {
   constructor() {
@@ -603,9 +604,79 @@ class App {
     syncTheme(initTheme());
 
     this._initCommands();
+    this._initTimeline();
     document.getElementById('btn-close-shortcuts').addEventListener('click', () => {
       document.getElementById('shortcuts-dialog').close();
     });
+  }
+
+  /**
+   * Ruler, Files and Regions lanes, and the navigator (src/timeline.js, shared
+   * with the web app). It reads everything it shows through this adapter.
+   */
+  _initTimeline() {
+    const sp = this.spectrogram;
+    let computeTimer = null;
+    let filesFor = null, filesKey = '', files = [];
+    this.timeline = new Timeline({
+      view: () => {
+        if (this._isLive()) return { start: 0, end: 1, total: 1 };
+        if (!this.session) return null;
+        return { start: sp.viewStart, end: sp.viewEnd, total: sp.totalDuration, min: sp.trimStart ?? 0, max: sp.trimEnd ?? sp.totalDuration };
+      },
+      setView: (start, end) => {
+        sp.setView(start, end);
+        clearTimeout(computeTimer);
+        computeTimer = setTimeout(() => sp.computeVisible(), 150);
+      },
+      playhead: () => (this.session ? this.engine.getCurrentTime() : null),
+      seek: (t) => { this.engine.seek(t); this._updateTimeDisplays(t); sp.draw(t); },
+      selection: () => (sp.selectionStart != null && sp.selectionEnd != null
+        ? { start: Math.min(sp.selectionStart, sp.selectionEnd), end: Math.max(sp.selectionStart, sp.selectionEnd) } : null),
+      files: () => {
+        const key = `${this.session.files.length}|${this._tcOffsetHours}`;
+        if (filesFor !== this.session || filesKey !== key) {
+          filesFor = this.session; filesKey = key;
+          const hasClock = this._hasWallClock();
+          files = this.session.files.map(f => ({
+            name: f.fileName,
+            start: f.timeStart,
+            end: f.timeStart + f.duration,
+            clock: hasClock && f.wallClockStart != null
+              ? f.wallClockStart + (f.dayOffset || 0) * 86400 + (this._tcOffsetHours || 0) * 3600 : null,
+          }));
+        }
+        return files;
+      },
+      regions: () => this.annotations.map(a => ({ label: a.note, start: a.sessionStart, end: a.sessionEnd })),
+      showFile: (i) => {
+        const f = this.session.files[i];
+        sp.setView(f.timeStart, f.timeStart + f.duration);
+        sp.computeVisible();
+      },
+      showRegion: (i) => this._showRegion(i),
+      live: () => (this._isLive() ? sp._liveViewSeconds || 10 : 0),
+    }, {
+      ruler: document.getElementById('tl-ruler'),
+      rulerGutter: document.getElementById('tl-ruler-gut'),
+      files: document.getElementById('tl-files'),
+      regions: document.getElementById('tl-regions'),
+      navTrack: document.getElementById('nav-track'),
+      navWindow: document.getElementById('nav-win'),
+    });
+  }
+
+  /** Bring a region into view, select it and put the playhead at its start. */
+  _showRegion(index) {
+    const ann = this.annotations[index];
+    if (!ann) return;
+    const padding = Math.max(2, (ann.sessionEnd - ann.sessionStart) * 0.2);
+    this.spectrogram.setView(ann.sessionStart - padding, ann.sessionEnd + padding);
+    this.spectrogram.selectionStart = ann.sessionStart;
+    this.spectrogram.selectionEnd = ann.sessionEnd;
+    this.spectrogram.computeVisible();
+    this.engine.seek(ann.sessionStart);
+    this._updateTimeDisplays(ann.sessionStart);
   }
 
   _isLive() {
@@ -1466,11 +1537,11 @@ class App {
     // Populate precise time inputs
     this._populateSelectionInputs(start, end);
 
-    // Loop the selection (while Loop is on) and start playing it
+    // Loop the selection while Loop is on, and put the playhead at its start so
+    // Space plays it. Playback is not started for the user.
     if (this._loopEnabled) this.engine.setLoop(start, end);
     else this.engine.clearLoop();
     this.engine.seek(start);
-    if (!this.engine.isPlaying) this.engine.play();
     this.commands?.refresh();
   }
 
@@ -1640,16 +1711,7 @@ class App {
     this.annotationsList.querySelectorAll('.goto-btn').forEach(btn => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        const idx = parseInt(btn.dataset.index);
-        const ann = this.annotations[idx];
-        // Navigate to annotation
-        const padding = Math.max(2, (ann.sessionEnd - ann.sessionStart) * 0.2);
-        this.spectrogram.setView(ann.sessionStart - padding, ann.sessionEnd + padding);
-        this.spectrogram.selectionStart = ann.sessionStart;
-        this.spectrogram.selectionEnd = ann.sessionEnd;
-        this.spectrogram.computeVisible();
-        this.engine.seek(ann.sessionStart);
-        this._updateTimeDisplays(ann.sessionStart);
+        this._showRegion(parseInt(btn.dataset.index));
       });
     });
 
@@ -2842,7 +2904,7 @@ class App {
     const marginB = hasWallClock ? 56 : 42;
     const brandH = 28;
     const plotW = this.canvas.width - 50;
-    const plotH = this.canvas.height - 40; // desktop uses fixed 40px bottom axis
+    const plotH = this.canvas.height; // the canvas has no time axis of its own (it is the ruler)
     const totalW = marginL + plotW + marginR;
     const totalH = marginT + plotH + marginB + brandH;
 
