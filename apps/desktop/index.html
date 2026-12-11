@@ -211,15 +211,19 @@
         <button class="sidebar-tab" data-tab="spectrum">Analyzer</button>
       </div>
 
-      <!-- Regions tab (annotations in the code and the JSON format) -->
+      <!-- @shared regions-pane -->
+      <!-- Regions tab (annotations in the code and the file formats). shared/js/regions.js fills the list. -->
       <div class="sidebar-pane active" data-tab="annotations">
-        <div class="sidebar-actions">
-          <button id="btn-export-all-wavs" title="Export every region as its own WAV file">Export all as WAV</button>
-          <button id="btn-export-annotations" title="Save the region list as JSON">Save list</button>
-          <button id="btn-load-annotations" title="Load a region list from a JSON file">Load list</button>
+        <div class="pane-actions">
+          <button id="btn-add-annotation" data-cmd="annotations.add">Add region</button>
+          <button id="btn-export-all-wavs" data-cmd="annotations.exportAll">Export all</button>
+          <button id="btn-export-annotations" data-cmd="annotations.save">Save list</button>
+          <button id="btn-load-annotations" data-cmd="annotations.load">Load list</button>
         </div>
         <div class="sidebar-body" id="annotations-list"></div>
+        <input type="file" id="annotations-import-input" accept=".json" data-only="web" hidden>
       </div>
+      <!-- @end regions-pane -->
 
       <!-- Metadata tab -->
       <div class="sidebar-pane" data-tab="metadata">
@@ -236,7 +240,6 @@
             <label>License <input type="text" id="frm-license" placeholder="e.g. CC BY-SA 4.0"></label>
             <div style="position:relative;">
               <label>Tags <input type="text" id="frm-tags" placeholder="comma-separated: dawn-chorus, urban, birds" autocomplete="off"></label>
-              <div id="frm-tags-suggestions" class="frm-suggestions"></div>
             </div>
           </details>
 
@@ -389,7 +392,7 @@
           </div>
           <div class="sub">Time and appearance</div>
           <div class="spec">
-            <div class="spec-row" data-only="desktop">
+            <div class="spec-row">
               <label class="k" for="tc-offset" title="Correct the recorder's clock, for example a recorder set to UTC">Clock offset</label>
               <span><select id="tc-offset">
                 <option value="-12">−12 h</option>
@@ -476,22 +479,6 @@
     <button class="st-toggle" id="btn-inspector" data-cmd="view.inspector">Inspector</button>
   </footer>
   <!-- @end status -->
-
-  <!-- Add-region dialog -->
-  <div class="annotation-dialog" id="annotation-dialog" style="display: none;">
-    <div class="annotation-dialog-header">
-      <span>Add region</span>
-      <button id="btn-close-annotation">&times;</button>
-    </div>
-    <div class="annotation-dialog-body">
-      <div class="annotation-time-info" id="annotation-time-info"></div>
-      <input type="text" id="annotation-note" placeholder="Note (e.g. wolf howling)" autocomplete="off">
-      <div class="annotation-dialog-buttons">
-        <button id="btn-save-annotation" class="primary">Add region</button>
-      </div>
-    </div>
-  </div>
-
 
   <div class="file-list-panel" id="file-list-panel" style="display: none;">
     <div class="file-list-header">

@@ -13,6 +13,9 @@ import { CommandRegistry } from './commands.js';
 import { initTheme, setTheme, toggleTheme, getTheme, getThemeChoice, onThemeChange } from './theme.js';
 import { editableReadout } from './readout.js';
 import { Timeline } from './timeline.js';
+import { RegionList, nextRegionName } from './regions.js';
+import { buildZip, ZIP_MAX_BYTES } from './zip.js';
+import { initTagSuggestions, rememberTags } from './tag-suggest.js';
 
 class App {
   constructor() {
@@ -20,6 +23,7 @@ class App {
     this.audio = new AudioEngine();
     this.wavInfos = [];
     this.annotations = [];
+    this._tcOffsetHours = 0;   // Display > Clock offset: corrects the recorder's clock in display and exports
     this._vuRAF = null;
     this._settingsTimer = null;
     this._spectGain = 0;
@@ -51,6 +55,8 @@ class App {
     this._initDragDrop();
     this._initCommands();
     this._initTimeline();
+    this._initRegionList();
+    initTagSuggestions(document.getElementById('frm-tags'));
     this._initAudioCallbacks();
     this._applyVersion();
     this._initFullscreen();
@@ -227,6 +233,7 @@ class App {
     this._setupMetadataForm();
 
     // Theme (shared module: data-theme on <html>, follows the system until chosen)
+    document.getElementById('tc-offset').addEventListener('change', (e) => this._setClockOffset(parseInt(e.target.value, 10) || 0));
     const themeSelect = document.getElementById('theme-select');
     const syncTheme = () => {
       themeSelect.value = getThemeChoice();
@@ -359,13 +366,9 @@ class App {
     });
 
     // Annotations controls
-    document.getElementById('btn-add-annotation').addEventListener('click', () => this._addAnnotation());
-    document.getElementById('btn-export-annotations').addEventListener('click', () => this._exportAnnotations());
-    document.getElementById('btn-load-annotations').addEventListener('click', () => {
-      document.getElementById('annotations-import-input').click();
-    });
     document.getElementById('annotations-import-input').addEventListener('change', (e) => {
       this._importAnnotations(e.target.files[0]);
+      e.target.value = '';   // so the same file can be loaded again
     });
   }
 
@@ -479,13 +482,8 @@ class App {
       'transport.forward10': { run: () => seekBy(10), enabled: hasFile },
       'transport.loop':      { run: () => this._toggleLoop(), checked: () => this._loopEnabled },
 
-      'annotations.add': {
-        run: () => {
-          if (!sidebarShows('annotations')) this._toggleSidebar('annotations');
-          document.getElementById('input-annotation-note').focus();
-        },
-        enabled: hasSel,
-      },
+      'annotations.add':       { run: () => this._addRegion(), enabled: hasSel },
+      'annotations.exportAll': { run: () => this._exportAllRegionsZip(), enabled: () => hasFile() && this.annotations.length > 0 },
       'annotations.save':    { run: () => this._exportAnnotations(), enabled: () => hasFile() && this.annotations.length > 0 },
       'annotations.load':    { run: () => document.getElementById('annotations-import-input').click(), enabled: hasFile },
 
@@ -509,7 +507,7 @@ class App {
   _initTimeline() {
     const isLive = () => !!(this._liveCapture && this._liveCapture.isCapturing);
     const rate = () => this.wavInfos[0].sampleRate;
-    let filesFor = null, files = [];
+    let filesFor = null, filesOffset = 0, files = [];
     this.timeline = new Timeline({
       view: () => {
         if (isLive()) return { start: 0, end: 1, total: 1 };
@@ -534,14 +532,15 @@ class App {
       },
       files: () => {
         const list = this.spectrogram.files || [];
-        if (filesFor !== list) {
+        if (filesFor !== list || filesOffset !== this._tcOffsetHours) {
           filesFor = list;
+          filesOffset = this._tcOffsetHours;
           files = list.map(f => ({
             name: f.fileName,
             start: f._timelineOffset / f.sampleRate,
             end: f._timelineOffset / f.sampleRate + f.duration,
             clock: f._wallClockStart === null || f._wallClockStart === undefined
-              ? null : f._wallClockStart + (f._dayOffset || 0) * 86400,
+              ? null : f._wallClockStart + (f._dayOffset || 0) * 86400 + this._tcOffsetHours * 3600,
           }));
         }
         return files;
@@ -577,6 +576,28 @@ class App {
     this.audio.seek(t);
     sp.updatePlaybackCursor(this.audio.getCurrentTime());
     this._updateInfoStrip();
+  }
+
+  /** Display > Clock offset: shift every clock time by whole hours (display and exports). */
+  _setClockOffset(hours) {
+    this._tcOffsetHours = hours;
+    // Region clock times follow the corrected clock
+    for (const ann of this.annotations) {
+      const wall = this._regionWallClock(ann.sessionStart, ann.sessionEnd);
+      ann.wallClockStartISO = wall.start;
+      ann.wallClockEndISO = wall.end;
+    }
+    this._renderAnnotationsList();
+    this._lastInfoText = this._lastWallText = '';
+    this._updateInfoStrip();
+    const sp = this.spectrogram;
+    if (this._hasFile()) {
+      this._updateSelectionUI(sp.selectionStart, sp.selectionEnd);
+      sp.render();
+    }
+    this._setStatus(hours === 0
+      ? 'Clock offset cleared'
+      : `Clock offset: ${hours > 0 ? '+' : ''}${hours} h (applied to the display and to exports)`);
   }
 
   _hasFile() {
@@ -658,6 +679,9 @@ class App {
       // setFiles reorders chronologically into its own array — adopt that order
       // so wavInfos[0] is the session's first file, not the picker's.
       this.wavInfos = this.spectrogram.files;
+      // Regions belong to the session they were made in
+      this.annotations = [];
+      this._regionsChanged();
       this._showComputing(false);
 
       // Compute waveform overview in background
@@ -855,19 +879,14 @@ class App {
   _getWallClock(positionSec) {
     const info = this.wavInfos[0];
     if (!info?.bext) return '';
-
-    const startSamples = info.bext.timeReference;
-    const startSec = startSamples / info.sampleRate;
-    const totalSec = startSec + positionSec;
-
-    const h = Math.floor(totalSec / 3600);
-    const m = Math.floor((totalSec % 3600) / 60);
-    const s = totalSec % 60;
-    const cs = Math.round(s * 100);
-    const sWhole = Math.floor(cs / 100);
-    const sFrac = cs % 100;
-
-    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(sWhole).padStart(2, '0')}.${String(sFrac).padStart(2, '0')}`;
+    // Read the clock where the playhead is: any file of the session, gaps included
+    const wall = this._wallClockAtSample(Math.round(positionSec * info.sampleRate));
+    const totalSec = wall === null
+      ? info.bext.timeReference / info.sampleRate + positionSec + this._tcOffsetHours * 3600
+      : wall;
+    const cs = Math.round((((totalSec % 86400) + 86400) % 86400) * 100) % 8640000;
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(Math.floor(cs / 360000))}:${pad(Math.floor(cs / 6000) % 60)}:${pad(Math.floor(cs / 100) % 60)}.${pad(cs % 100)}`;
   }
 
   /**
@@ -883,7 +902,7 @@ class App {
       this.spectrogram.wallClockFn = (positionSec) => {
         const wall = this._wallClockAtSample(Math.round(positionSec * info.sampleRate));
         const totalSec = wall === null
-          ? info.bext.timeReference / info.sampleRate + positionSec
+          ? info.bext.timeReference / info.sampleRate + positionSec + this._tcOffsetHours * 3600
           : wall;
         const t = ((totalSec % 86400) + 86400) % 86400;
         return `${String(Math.floor(t / 3600)).padStart(2, '0')}:` +
@@ -1078,7 +1097,7 @@ class App {
       if (sample >= f._timelineOffset) {
         if (f._wallClockStart === null || f._wallClockStart === undefined) return null;
         return f._wallClockStart + (sample - f._timelineOffset) / f.sampleRate +
-               (f._dayOffset || 0) * 86400;
+               (f._dayOffset || 0) * 86400 + this._tcOffsetHours * 3600;
       }
     }
     return null;
@@ -1121,6 +1140,8 @@ class App {
       wall = parseInt(parts[0], 10) * 3600 + parseInt(parts[1], 10) * 60;
     }
     if (wall === null || isNaN(wall)) return null;
+    // A typed time is on the corrected clock; the files keep the recorder's.
+    wall = (((wall - this._tcOffsetHours * 3600) % 86400) + 86400) % 86400;
 
     // Roll the time of day onto the session's continuous clock, so a session
     // running past midnight resolves to the right day.
@@ -1179,7 +1200,7 @@ class App {
     // Wall clock at this point on the timeline, not file 0's start plus an
     // offset — the range may begin in any of the session's files.
     const startTotalSec = this._wallClockAtSample(startSample) ??
-                          (info.bext.timeReference / info.sampleRate);
+                          (info.bext.timeReference / info.sampleRate + this._tcOffsetHours * 3600);
     const daySeconds = ((startTotalSec % 86400) + 86400) % 86400;
     return {
       description: info.bext.description,
@@ -1192,6 +1213,7 @@ class App {
   }
 
   _formatHMS(totalSec) {
+    totalSec = ((totalSec % 86400) + 86400) % 86400;   // a time of day, also for a negative clock offset
     const h = Math.floor(totalSec / 3600) % 24;
     const m = Math.floor((totalSec % 3600) / 60);
     const s = Math.floor(totalSec % 60);
@@ -2023,83 +2045,241 @@ class App {
     }
   }
 
-  _addAnnotation() {
-    if (this.spectrogram.selectionStart === null) {
-      this._setStatus('Select a region first');
+  // The app keeps region bounds in samples (sessionStart / sessionEnd); the
+  // saved list uses seconds, the same format as the desktop app.
+
+  _initRegionList() {
+    this.regionList = new RegionList(document.getElementById('annotations-list'), {
+      show: (i) => this._showRegion(i),
+      exportWav: (i) => this._exportRegionWav(i),
+      remove: (i) => { this.annotations.splice(i, 1); this._regionsChanged(); },
+      rename: (i, name) => {
+        this.annotations[i].note = name;
+        this._regionsChanged();
+        this._setStatus(`Region renamed: "${name}"`);
+      },
+    });
+    this.regionList.render([]);
+  }
+
+  _regionsChanged() {
+    this.spectrogram.setAnnotations(this.annotations);
+    this._renderAnnotationsList();
+    this.commands?.refresh();
+  }
+
+  /** Wall-clock ISO strings for a sample range, or nulls without timecode. */
+  _regionWallClock(startSample, endSample) {
+    const first = this.spectrogram.files?.[0];
+    const startSec = this._wallClockAtSample(startSample);
+    // The end is exclusive: take the clock of the last sample and step past it,
+    // so a region ending at a gap between files does not get the next file's time.
+    const lastSec = this._wallClockAtSample(Math.max(startSample, endSample - 1));
+    const sr = first.sampleRate;
+    const endSec = lastSec === null ? null : Math.round((lastSec + 1 / sr) * sr) / sr;   // whole sample, no float drift
+    if (!first?.bext || startSec === null || endSec === null) return { start: null, end: null };
+    const date = first.bext.originationDate;
+    return { start: this._formatWallClockISO(date, startSec), end: this._formatWallClockISO(date, endSec) };
+  }
+
+  /**
+   * Add a region from the selection. It gets a default name and its name field
+   * opens in the Regions list straight away, so typing renames it (the same
+   * flow as the desktop app; see js/regions.js).
+   */
+  _addRegion() {
+    const sp = this.spectrogram;
+    if (!this._hasFile() || sp.selectionStart === null || sp.selectionEnd === null) {
+      this._setStatus('Select a time range first');
       return;
     }
+    const start = Math.min(sp.selectionStart, sp.selectionEnd);
+    const end = Math.max(sp.selectionStart, sp.selectionEnd);
+    const wall = this._regionWallClock(start, end);
+    this.annotations.push({
+      note: nextRegionName(this.annotations.map(a => a.note)),
+      sessionStart: start,
+      sessionEnd: end,
+      wallClockStartISO: wall.start,
+      wallClockEndISO: wall.end,
+    });
 
-    const note = document.getElementById('input-annotation-note').value.trim();
-    if (!note) return;
-
-    const sr = this.wavInfos[0].sampleRate;
-    const info = this.wavInfos[0];
-    const ann = {
-      sessionStart: this.spectrogram.selectionStart,
-      sessionEnd: this.spectrogram.selectionEnd,
-      note,
-    };
-
-    if (info.bext) {
-      const startSec = (info.bext.timeReference + ann.sessionStart) / sr;
-      const endSec = (info.bext.timeReference + ann.sessionEnd) / sr;
-      ann.wallClockStartISO = this._formatWallClockISO(info.bext.originationDate, startSec);
-      ann.wallClockEndISO = this._formatWallClockISO(info.bext.originationDate, endSec);
+    // Show it in the inspector, ready to be named
+    const sidebar = document.getElementById('app-sidebar');
+    if (!sidebar.classList.contains('open') || sidebar.querySelector('.sidebar-tab.active')?.dataset.tab !== 'annotations') {
+      this._toggleSidebar('annotations');
     }
-
-    this.annotations.push(ann);
-    this.spectrogram.setAnnotations(this.annotations);
-    document.getElementById('input-annotation-note').value = '';
-    this._renderAnnotationsList();
+    this._regionsChanged();
+    const sr = this.wavInfos[0].sampleRate;
+    this._setStatus(`Region added (${this._formatTime((end - start) / sr)}). Type a name and press Enter.`);
+    this.regionList.rename(this.annotations.length - 1);
   }
 
   _renderAnnotationsList() {
-    const list = document.getElementById('annotations-list');
-    list.innerHTML = '';
     document.getElementById('annotation-count').textContent = this.annotations.length;
+    if (!this.regionList) return;
     const sr = this.wavInfos[0]?.sampleRate || 1;
+    const clockTime = (iso) => (iso.split('T')[1] || iso);
+    this.regionList.render(this.annotations.map(ann => {
+      const segs = this._hasFile() ? this._segmentsForRange(ann.sessionStart, ann.sessionEnd) : [];
+      return {
+        name: ann.note,
+        range: `${this._formatTime(ann.sessionStart / sr)} – ${this._formatTime(ann.sessionEnd / sr)}`,
+        clock: ann.wallClockStartISO && ann.wallClockEndISO
+          ? `${clockTime(ann.wallClockStartISO)} – ${clockTime(ann.wallClockEndISO)}` : '',
+        detail: segs.map(seg => {
+          const fsr = seg.wavInfo.sampleRate;
+          return `${seg.wavInfo.fileName} [${this._formatTime(seg.startSample / fsr)}–${this._formatTime((seg.startSample + seg.numSamples) / fsr)}]`;
+        }).join(', '),
+      };
+    }));
+  }
 
-    for (let i = 0; i < this.annotations.length; i++) {
-      const ann = this.annotations[i];
-      const div = document.createElement('div');
-      div.className = 'annotation-item';
-      const fromStr = this._formatTime(ann.sessionStart / sr);
-      const toStr = this._formatTime(ann.sessionEnd / sr);
-      div.innerHTML = `
-        <span class="annotation-time">${fromStr} - ${toStr}</span>
-        <span class="annotation-note">${ann.note}</span>
-        <button class="btn-small btn-del-annotation" data-idx="${i}">\u00D7</button>
-      `;
-      list.appendChild(div);
+  /** File name for one region's WAV, the same pattern as the desktop app. */
+  _regionFileName(ann) {
+    const base = ann.wallClockStartISO && ann.wallClockEndISO
+      ? `${ann.wallClockStartISO}--${ann.wallClockEndISO}_${ann.note}` : ann.note;
+    return base.replace(/[<>:"/\\|?*]/g, '_');
+  }
+
+  async _buildRegionWav(ann) {
+    const segments = this._segmentsForRange(ann.sessionStart, ann.sessionEnd);
+    if (segments.length === 0) throw new Error('the region is outside the loaded files');
+    const sr = segments[0].wavInfo.sampleRate;
+    return WavParser.buildWavBlobFromSegments(segments, this._buildBextInfo(ann.sessionStart, sr), sr);
+  }
+
+  async _exportRegionWav(index) {
+    const ann = this.annotations[index];
+    if (!ann) return;
+    this._setStatus(`Exporting "${ann.note}"...`);
+    try {
+      const blob = await this._buildRegionWav(ann);
+      const filename = `${this._regionFileName(ann)}.wav`;
+      this._triggerDownload(blob, filename);
+      this._setStatus(`Exported: ${filename}`);
+    } catch (err) {
+      this._setStatus(`Export failed: ${err.message}`);
+      console.error(err);
     }
+  }
 
-    list.querySelectorAll('.btn-del-annotation').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        const idx = parseInt(e.target.dataset.idx);
-        this.annotations.splice(idx, 1);
-        this.spectrogram.setAnnotations(this.annotations);
-        this._renderAnnotationsList();
-      });
-    });
+  /**
+   * Export every region as its own WAV. A browser cannot write into a folder
+   * the way the desktop app does, so the files come as one ZIP download, with
+   * the region list (regions.json) alongside them.
+   */
+  async _exportAllRegionsZip() {
+    if (this.annotations.length === 0 || !this._hasFile()) {
+      this._setStatus('No regions to export');
+      return;
+    }
+    const info = this.wavInfos[0];
+    const totalBytes = this.annotations.reduce((n, a) => n + (a.sessionEnd - a.sessionStart) * info.blockAlign, 0);
+    if (totalBytes > ZIP_MAX_BYTES * 0.95) {
+      this._setStatus(`The regions add up to ${(totalBytes / 1e9).toFixed(1)} GB, more than one ZIP download can hold (4 GB). ` +
+        'Export them one by one, or use the desktop app.');
+      return;
+    }
+    try {
+      const entries = [];
+      const used = new Set();
+      let skipped = 0;
+      for (let i = 0; i < this.annotations.length; i++) {
+        const ann = this.annotations[i];
+        this._setStatus(`Exporting ${i + 1}/${this.annotations.length}: "${ann.note}"...`);
+        let blob;
+        try { blob = await this._buildRegionWav(ann); } catch (err) { skipped++; console.error(err); continue; }
+        let name = this._regionFileName(ann);
+        for (let n = 2; used.has(name.toLowerCase()); n++) name = `${this._regionFileName(ann)} (${n})`;
+        used.add(name.toLowerCase());
+        entries.push({ name: `${name}.wav`, blob });
+      }
+      if (entries.length === 0) throw new Error('no region could be exported');
+      entries.push({ name: 'regions.json', blob: new Blob([this._regionListJSON()], { type: 'application/json' }) });
+      this._setStatus('Packing ZIP...');
+      const zip = await buildZip(entries, (done, total) => this._setStatus(`Packing ZIP... ${done}/${total}`));
+      const first = this.spectrogram.files?.[0]?.fileName || 'session';
+      const filename = `${first.replace(/\.wav$/i, '')}_regions.zip`;
+      this._triggerDownload(zip, filename);
+      this._setStatus(`Exported ${entries.length - 1}/${this.annotations.length} regions to ${filename}` +
+        (skipped ? ` (${skipped} skipped)` : ''));
+    } catch (err) {
+      this._setStatus(`Export failed: ${err.message}`);
+      console.error(err);
+    }
+  }
+
+  /** The region list in the format both apps save and load (times in seconds). */
+  _regionListJSON() {
+    const sr = this.wavInfos[0].sampleRate;
+    const files = this.spectrogram.files || [];
+    return JSON.stringify({
+      exportedAt: new Date().toISOString(),
+      session: {
+        files: files.map(f => f.fileName),
+        sampleRate: sr,
+        date: files[0]?.bext?.originationDate || null,
+        totalDuration: this.spectrogram.totalSamples / sr,
+      },
+      annotations: this.annotations.map(ann => ({
+        note: ann.note,
+        wallClockStart: ann.wallClockStartISO || null,
+        wallClockEnd: ann.wallClockEndISO || null,
+        sessionStart: ann.sessionStart / sr,
+        sessionEnd: ann.sessionEnd / sr,
+        segments: this._segmentsForRange(ann.sessionStart, ann.sessionEnd).map(seg => ({
+          file: seg.wavInfo.fileName,
+          startInFile: seg.startSample / seg.wavInfo.sampleRate,
+          endInFile: (seg.startSample + seg.numSamples) / seg.wavInfo.sampleRate,
+          originationDate: seg.wavInfo.bext?.originationDate || null,
+        })),
+      })),
+    }, null, 2);
   }
 
   _exportAnnotations() {
-    const json = JSON.stringify(this.annotations, null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
-    this._triggerDownload(blob, 'annotations.json');
+    this._triggerDownload(new Blob([this._regionListJSON()], { type: 'application/json' }), 'annotations.json');
+    this._setStatus(`Saved ${this.annotations.length} region${this.annotations.length !== 1 ? 's' : ''} to annotations.json`);
   }
 
+  /**
+   * Load a region list. Accepts the shared format ({ annotations: [...] },
+   * times in seconds, also written by the desktop app) and the bare array
+   * older versions of this app saved (times in samples).
+   */
   async _importAnnotations(file) {
-    if (!file) return;
-    const text = await file.text();
+    if (!file || !this._hasFile()) return;
     try {
-      const imported = JSON.parse(text);
-      this.annotations = imported;
-      this.spectrogram.setAnnotations(this.annotations);
-      this._renderAnnotationsList();
-      this._setStatus(`Imported ${imported.length} regions`);
+      const data = JSON.parse(await file.text());
+      const sr = this.wavInfos[0].sampleRate;
+      const total = this.spectrogram.totalSamples;
+      const legacy = Array.isArray(data);
+      const list = legacy ? data : data.annotations;
+      if (!Array.isArray(list)) throw new Error('not a region list');
+      const regions = [];
+      for (const item of list) {
+        const a = Number(item.sessionStart), b = Number(item.sessionEnd);
+        if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+        const start = Math.max(0, Math.min(total, Math.round(legacy ? a : a * sr)));
+        const end = Math.max(0, Math.min(total, Math.round(legacy ? b : b * sr)));
+        if (end <= start) continue;
+        const wall = this._regionWallClock(start, end);
+        regions.push({
+          note: String(item.note || 'untitled'),
+          sessionStart: start,
+          sessionEnd: end,
+          wallClockStartISO: wall.start,
+          wallClockEndISO: wall.end,
+        });
+      }
+      this.annotations = regions;
+      this._regionsChanged();
+      const dropped = list.length - regions.length;
+      this._setStatus(`Loaded ${regions.length} region${regions.length !== 1 ? 's' : ''} from ${file.name}` +
+        (dropped ? ` (${dropped} outside this session or invalid, skipped)` : ''));
     } catch (err) {
-      this._setStatus('Failed to import regions');
+      this._setStatus(`Could not load regions from ${file.name}: ${err.message}`);
     }
   }
 
@@ -2564,6 +2744,7 @@ class App {
 
   _downloadFRM() {
     const data = this._readMetadataForm();
+    rememberTags(document.getElementById('frm-tags').value);
     const text = serializeFRM(data);
     const blob = new Blob([text], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
@@ -2670,6 +2851,7 @@ class App {
     if (!document.getElementById('frm-apply-export')?.checked) return null;
     if (!this._metadataPopulated) return null;
     const formData = this._readMetadataForm();
+    rememberTags(document.getElementById('frm-tags').value);
     try {
       const ixmlMeta = formDataToIXML(formData, null, this.annotations);
       return buildIXML(ixmlMeta);

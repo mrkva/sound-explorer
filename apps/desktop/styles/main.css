@@ -415,89 +415,6 @@ button.primary:hover { background: var(--btn-primary-hover); }
 .file-list-item .file-time { color: var(--green); font-size: 10px; }
 .file-list-item .file-duration { color: var(--text-secondary); font-size: 10px; }
 
-/* ── Annotation dialog ────────────────────────────────────────────── */
-.annotation-dialog {
-  position: absolute;
-  top: 70px;
-  right: 12px;
-  width: 380px;
-  background: var(--bg-secondary);
-  border: 1px solid var(--orange);
-  border-radius: var(--radius);
-  z-index: 100;
-  box-shadow: 0 8px 24px rgba(0,0,0,0.3);
-  overflow: hidden;
-}
-
-.annotation-dialog-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--orange);
-}
-
-.annotation-dialog-header button {
-  padding: 2px 8px;
-  font-size: 14px;
-}
-
-.annotation-dialog-body {
-  padding: 10px 12px;
-}
-
-.annotation-time-info {
-  font-size: 11px;
-  font-family: var(--font);
-  color: var(--text-secondary);
-  margin-bottom: 8px;
-  line-height: 1.6;
-}
-
-.annotation-time-info .wall-clock-label {
-  color: var(--green);
-}
-
-#annotation-note {
-  width: 100%;
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 8px 10px;
-  font-size: 13px;
-  margin-bottom: 8px;
-}
-
-#annotation-note:focus {
-  outline: none;
-  border-color: var(--orange);
-}
-
-.annotation-dialog-buttons {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.sidebar-actions {
-  display: flex;
-  gap: 4px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-
-.sidebar-actions button {
-  padding: 3px 8px;
-  font-size: 11px;
-  flex: 1;
-}
-
 .sidebar-body {
   overflow-y: auto;
   flex: 1;
@@ -517,73 +434,6 @@ button.primary:hover { background: var(--btn-primary-hover); }
   border-top: 1px solid var(--border);
   flex-shrink: 0;
   flex-wrap: wrap;
-}
-
-.annotation-item {
-  padding: 8px 12px;
-  font-size: 11px;
-  cursor: pointer;
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  opacity: 0.85;
-}
-
-.annotation-item:hover { background: var(--bg-tertiary); opacity: 1; }
-
-.annotation-item .ann-note {
-  color: var(--text-primary);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.annotation-item .ann-wall {
-  color: var(--green);
-  font-family: var(--font);
-  font-size: 10px;
-}
-
-.annotation-item .ann-file {
-  color: var(--text-secondary);
-  font-family: var(--font);
-  font-size: 10px;
-}
-
-.annotation-item .ann-actions {
-  display: flex;
-  gap: 6px;
-  margin-top: 2px;
-}
-
-.annotation-item .ann-actions button {
-  padding: 1px 6px;
-  font-size: 10px;
-  color: var(--text-secondary);
-}
-
-.annotation-item .ann-actions button.export-btn {
-  color: var(--highlight);
-  border-color: var(--highlight);
-}
-.annotation-item .ann-actions button.export-btn:hover {
-  background: rgba(90, 159, 212, 0.15);
-}
-
-.annotation-item .ann-actions button.delete-btn {
-  color: var(--text-secondary);
-  border-color: var(--border);
-}
-.annotation-item .ann-actions button.delete-btn:hover {
-  color: var(--danger);
-  border-color: var(--danger);
-  background: rgba(221, 68, 68, 0.1);
-}
-
-.annotation-item .ann-actions button.delete-btn.confirm {
-  color: #fff;
-  background: var(--danger);
-  border-color: var(--danger);
 }
 
 /* ── Audio output select ─────────────────────────────────────────── */
@@ -807,31 +657,7 @@ button.primary:hover { background: var(--btn-primary-hover); }
 .frm-wide {
   min-width: 220px;
 }
-.frm-suggestions {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 100%;
-  z-index: 10;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  max-height: 180px;
-  overflow-y: auto;
-  display: none;
-}
-.frm-suggestions.open { display: block; }
-.frm-suggestion-item {
-  padding: 4px 8px;
-  cursor: pointer;
-  font-size: 12px;
-  color: var(--text-primary);
-}
-.frm-suggestion-item:hover,
-.frm-suggestion-item.active {
-  background: var(--accent);
-  color: var(--paper);
-}
+
 .frm-subsection-header {
   display: flex;
   align-items: center;

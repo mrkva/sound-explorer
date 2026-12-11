@@ -14,6 +14,8 @@ import { CommandRegistry } from './commands.js';
 import { initTheme, setTheme, toggleTheme, getTheme, getThemeChoice, onThemeChange } from './theme.js';
 import { editableReadout } from './readout.js';
 import { Timeline } from './timeline.js';
+import { RegionList, nextRegionName } from './regions.js';
+import { initTagSuggestions, rememberTags } from './tag-suggest.js';
 
 class App {
   constructor() {
@@ -74,9 +76,6 @@ class App {
 
     // Annotations
     this.annotations = [];
-    this.annotationDialog = document.getElementById('annotation-dialog');
-    this.annotationTimeInfo = document.getElementById('annotation-time-info');
-    this.annotationNoteInput = document.getElementById('annotation-note');
     this.annotationsSidebar = document.getElementById('app-sidebar');
     this.annotationsList = document.getElementById('annotations-list');
     this.annotationCount = document.getElementById('annotation-count');
@@ -427,23 +426,6 @@ class App {
       this.fileListPanel.style.display = 'none';
     });
 
-    document.getElementById('btn-close-annotation').addEventListener('click', () => {
-      this.annotationDialog.style.display = 'none';
-    });
-
-    document.getElementById('btn-save-annotation').addEventListener('click', () => {
-      this._saveAnnotation();
-    });
-
-    this.annotationNoteInput.addEventListener('keydown', (e) => {
-      e.stopPropagation(); // Prevent keyboard shortcuts while typing
-      if (e.key === 'Enter') this._saveAnnotation();
-      if (e.key === 'Escape') {
-        this.annotationDialog.style.display = 'none';
-        this.annotationNoteInput.blur();
-      }
-    });
-
     // Precise selection time inputs. In Wall mode the values are times of day
     // (HH:MM:SS) and get mapped back onto the session timeline.
     const applySelectionTime = () => {
@@ -557,18 +539,6 @@ class App {
 
     this._initSidebarResize();
 
-    document.getElementById('btn-export-annotations').addEventListener('click', () => {
-      this._exportAnnotations();
-    });
-
-    document.getElementById('btn-export-all-wavs').addEventListener('click', () => {
-      this._exportAllAnnotationsAsWav();
-    });
-
-    document.getElementById('btn-load-annotations').addEventListener('click', () => {
-      this._loadAnnotations();
-    });
-
     // Audio output device
     this.audioOutputSelect.addEventListener('change', (e) => {
       this._setAudioOutputDevice(e.target.value);
@@ -605,6 +575,7 @@ class App {
 
     this._initCommands();
     this._initTimeline();
+    this._initRegionList();
     document.getElementById('btn-close-shortcuts').addEventListener('click', () => {
       document.getElementById('shortcuts-dialog').close();
     });
@@ -670,13 +641,9 @@ class App {
   _showRegion(index) {
     const ann = this.annotations[index];
     if (!ann) return;
-    const padding = Math.max(2, (ann.sessionEnd - ann.sessionStart) * 0.2);
-    this.spectrogram.setView(ann.sessionStart - padding, ann.sessionEnd + padding);
-    this.spectrogram.selectionStart = ann.sessionStart;
-    this.spectrogram.selectionEnd = ann.sessionEnd;
-    this.spectrogram.computeVisible();
-    this.engine.seek(ann.sessionStart);
-    this._updateTimeDisplays(ann.sessionStart);
+    // The same as typing the region's bounds into the selection fields: the
+    // fields, the loop range and the selection actions all follow.
+    if (this._applySelection(ann.sessionStart, ann.sessionEnd)) this._updateTimeDisplays(ann.sessionStart);
   }
 
   _isLive() {
@@ -757,7 +724,7 @@ class App {
       'transport.forward10': { run: () => seekBy(10), enabled: hasSession },
       'transport.loop':      { run: () => this._toggleLoop(), checked: () => this._loopEnabled },
 
-      'annotations.add':       { run: () => this._toggleAnnotationDialog(), enabled: hasSel },
+      'annotations.add':       { run: () => this._addRegion(), enabled: hasSel },
       'annotations.exportAll': { run: () => this._exportAllAnnotationsAsWav(), enabled: () => hasSession() && this.annotations.length > 0 },
       'annotations.save':      { run: () => this._exportAnnotations(), enabled: () => hasSession() && this.annotations.length > 0 },
       'annotations.load':      { run: () => this._loadAnnotations(), enabled: hasSession },
@@ -819,14 +786,6 @@ class App {
     if (this._browserPanel.classList.contains('open')) this._closeBrowser();
     else if (this._browserPath) this._backToBrowser();
     else this._enterBrowser();
-  }
-
-  _toggleAnnotationDialog() {
-    if (this.annotationDialog.style.display !== 'none') {
-      this.annotationDialog.style.display = 'none';
-    } else if (this._pendingSelection) {
-      this._showAnnotationDialog(this._pendingSelection.start, this._pendingSelection.end);
-    }
   }
 
   /** Show or hide the inspector on whichever tab it was last on. */
@@ -1550,44 +1509,8 @@ class App {
     this.selectionLengthInput.value = '';
     this.selectionStartInput.value = '';
     this.selectionEndInput.value = '';
-    this.annotationDialog.style.display = 'none';
     this.engine.clearLoop();
     this.commands?.refresh();
-  }
-
-  _showAnnotationDialog(startTime, endTime) {
-    this._pendingSelection = { start: startTime, end: endTime };
-
-    // Build info text showing file references and wall clock
-    const segments = this._getSelectionSegments(startTime, endTime);
-    let info = '';
-
-    for (const seg of segments) {
-      info += `<div><b>${seg.fileName}</b>  ${this._formatTimePrecise(seg.startInFile)} \u2013 ${this._formatTimePrecise(seg.endInFile)}</div>`;
-    }
-
-    if (this.session?.sessionStartTime !== null) {
-      const wallStart = this.session.toWallClock(startTime);
-      const wallEnd = this.session.toWallClock(endTime);
-      if (wallStart !== null && wallEnd !== null) {
-        const offsetSec = (this._tcOffsetHours || 0) * 3600;
-        info += `<div class="wall-clock-label">Wall: ${BWFParser.secondsToTimeString(wallStart + offsetSec)} \u2013 ${BWFParser.secondsToTimeString(wallEnd + offsetSec)}</div>`;
-      }
-    }
-
-    const duration = endTime - startTime;
-    info += `<div>Duration: ${this._formatTimePrecise(duration)}</div>`;
-
-    const gapSec = this.session?.gapSecondsWithin(startTime, endTime) || 0;
-    if (gapSec > 0.5) {
-      info += `<div class="wall-clock-label">\u26A0 ${this._formatTime(gapSec)} missing between recordings ` +
-              `\u2014 wall-clock span is ${this._formatTimePrecise(duration + gapSec)}</div>`;
-    }
-
-    this.annotationTimeInfo.innerHTML = info;
-    this.annotationDialog.style.display = 'block';
-    this.annotationNoteInput.value = '';
-    this.annotationNoteInput.focus();
   }
 
   _getSelectionSegments(startTime, endTime) {
@@ -1614,11 +1537,15 @@ class App {
     return segments;
   }
 
-  _saveAnnotation() {
+  /**
+   * Add a region from the selection. It gets a default name and its name field
+   * opens in the Regions list straight away, so typing renames it (the same
+   * flow as the web app; see src/regions.js).
+   */
+  _addRegion() {
     if (!this._pendingSelection) return;
     const { start, end } = this._pendingSelection;
-    const note = this.annotationNoteInput.value.trim() || 'untitled';
-
+    const note = nextRegionName(this.annotations.map(a => a.note));
     const segments = this._getSelectionSegments(start, end);
 
     // Build wall clock ISO strings
@@ -1634,24 +1561,21 @@ class App {
       }
     }
 
-    this.annotations.push({
-      note,
-      sessionStart: start,
-      sessionEnd: end,
-      segments,
-      wallClockStartISO,
-      wallClockEndISO
-    });
+    this.annotations.push({ note, sessionStart: start, sessionEnd: end, segments, wallClockStartISO, wallClockEndISO });
 
     // The selection stays (highlight, loop, fields), so it can still be exported or zoomed
-    this.annotationDialog.style.display = 'none';
     this._updateAnnotationsList();
-    this._setStatus(`Region added: "${note}"`);
+    const gapSec = this.session?.gapSecondsWithin(start, end) || 0;
+    this._setStatus(`Region added (${this._formatTimePrecise(end - start)})` +
+      (gapSec > 0.5 ? ` \u2014 note: ${this._formatTime(gapSec)} is missing between recordings in this span` : '') +
+      '. Type a name and press Enter.');
 
-    // Show annotations sidebar
-    if (!this.annotationsSidebar.classList.contains('open')) {
-      this._toggleAnnotationsSidebar();
+    // Show it in the inspector, ready to be named
+    const sidebar = this.annotationsSidebar;
+    if (!sidebar.classList.contains('open') || sidebar.querySelector('.sidebar-tab.active')?.dataset.tab !== 'annotations') {
+      this._toggleSidebar('annotations');
     }
+    this.regionList.rename(this.annotations.length - 1);
   }
 
   _wallClockToISO(dateStr, wallSeconds) {
@@ -1675,73 +1599,33 @@ class App {
     return `${d}T${time}`;
   }
 
+  _initRegionList() {
+    this.regionList = new RegionList(this.annotationsList, {
+      show: (i) => this._showRegion(i),
+      exportWav: (i) => this._exportAnnotationAsWav(this.annotations[i]),
+      remove: (i) => { this.annotations.splice(i, 1); this._updateAnnotationsList(); },
+      rename: (i, name) => {
+        this.annotations[i].note = name;
+        this._updateAnnotationsList();
+        this._setStatus(`Region renamed: "${name}"`);
+      },
+    });
+    this.regionList.render([]);
+  }
+
   _updateAnnotationsList() {
     this.annotationCount.textContent = this.annotations.length;
-    this.annotationsList.innerHTML = '';
-
-    for (let i = 0; i < this.annotations.length; i++) {
-      const ann = this.annotations[i];
-      const item = document.createElement('div');
-      item.className = 'annotation-item';
-
-      let wallStr = '';
-      if (ann.wallClockStartISO && ann.wallClockEndISO) {
-        wallStr = `${ann.wallClockStartISO} \u2013 ${ann.wallClockEndISO}`;
-      }
-
-      let fileStr = ann.segments.map(s =>
-        `${s.fileName} [${this._formatTimePrecise(s.startInFile)}\u2013${this._formatTimePrecise(s.endInFile)}]`
-      ).join(', ');
-
-      item.innerHTML = `
-        <span class="ann-note">${this._escapeHtml(ann.note)}</span>
-        ${wallStr ? `<span class="ann-wall">${wallStr}</span>` : ''}
-        <span class="ann-file">${this._escapeHtml(fileStr)}</span>
-        <div class="ann-actions">
-          <button class="goto-btn" data-index="${i}">Go to</button>
-          <button class="export-btn" data-index="${i}">Export WAV</button>
-          <button class="delete-btn" data-index="${i}">Delete</button>
-        </div>
-      `;
-
-      this.annotationsList.appendChild(item);
-    }
-
-    // Wire up buttons
-    this.annotationsList.querySelectorAll('.goto-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this._showRegion(parseInt(btn.dataset.index));
-      });
-    });
-
-    this.annotationsList.querySelectorAll('.export-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const idx = parseInt(btn.dataset.index);
-        this._exportAnnotationAsWav(this.annotations[idx]);
-      });
-    });
-
-    this.annotationsList.querySelectorAll('.delete-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (btn.dataset.confirm === 'yes') {
-          const idx = parseInt(btn.dataset.index);
-          this.annotations.splice(idx, 1);
-          this._updateAnnotationsList();
-        } else {
-          btn.dataset.confirm = 'yes';
-          btn.textContent = 'Sure?';
-          btn.classList.add('confirm');
-          setTimeout(() => {
-            btn.dataset.confirm = '';
-            btn.textContent = 'Delete';
-            btn.classList.remove('confirm');
-          }, 2000);
-        }
-      });
-    });
+    const clockTime = (iso) => (iso.split('T')[1] || iso);
+    this.regionList.render(this.annotations.map(ann => ({
+      name: ann.note,
+      range: `${this._formatTimePrecise(ann.sessionStart)} \u2013 ${this._formatTimePrecise(ann.sessionEnd)}`,
+      clock: ann.wallClockStartISO && ann.wallClockEndISO
+        ? `${clockTime(ann.wallClockStartISO)} \u2013 ${clockTime(ann.wallClockEndISO)}` : '',
+      detail: (ann.segments || []).map(seg =>
+        `${seg.fileName} [${this._formatTimePrecise(seg.startInFile)}\u2013${this._formatTimePrecise(seg.endInFile)}]`
+      ).join(', '),
+    })));
+    this.commands?.refresh();
 
     // Sync annotations to spectrogram for timeline markers
     this._syncAnnotationsToSpectrogram();
@@ -2035,7 +1919,7 @@ class App {
     } else {
       return;
     }
-    const note = this.annotationNoteInput.value.trim() || 'selection';
+    const note = 'selection';
 
     // Build a temporary annotation for the export
     const segments = this._getSelectionSegments(start, end);
@@ -2061,7 +1945,7 @@ class App {
     if (speed === 1) return;
 
     const { start, end } = this._pendingSelection;
-    const note = this.annotationNoteInput.value.trim() || 'selection';
+    const note = 'selection';
     const targetSampleRate = Math.round(this.session.sampleRate * speed);
     const speedLabel = `${speed}x`;
 
@@ -2256,15 +2140,19 @@ class App {
           note: ann.note,
           sessionStart: ann.sessionStart,
           sessionEnd: ann.sessionEnd,
-          segments: ann.segments.map(s => ({
-            fileName: s.file,
-            filePath: s.filePath,
-            startInFile: s.startInFile,
-            endInFile: s.endInFile,
-            originationDate: s.originationDate,
-            wallClockStart: null,
-            wallClockEnd: null
-          })),
+          // A list saved by the web app has no file paths (a browser never
+          // sees them), so the segments are worked out again from the session.
+          segments: Array.isArray(ann.segments) && ann.segments.length > 0 && ann.segments.every(s => s.filePath)
+            ? ann.segments.map(s => ({
+              fileName: s.file,
+              filePath: s.filePath,
+              startInFile: s.startInFile,
+              endInFile: s.endInFile,
+              originationDate: s.originationDate,
+              wallClockStart: null,
+              wallClockEnd: null
+            }))
+            : this._getSelectionSegments(ann.sessionStart, ann.sessionEnd),
           wallClockStartISO: ann.wallClockStart,
           wallClockEndISO: ann.wallClockEnd
         });
@@ -3778,108 +3666,12 @@ class App {
 
   // ── Tag autocomplete (localStorage) ──────────────────────────────────
 
-  _loadTagHistory() {
-    try {
-      return JSON.parse(localStorage.getItem('fre-tags') || '[]');
-    } catch { return []; }
-  }
-
   _persistTags() {
-    const tagsStr = document.getElementById('frm-tags').value.trim();
-    if (!tagsStr) return;
-    const newTags = tagsStr.split(',').map(t => t.trim().toLowerCase()).filter(Boolean);
-    const history = this._loadTagHistory();
-    // Prepend new tags, dedupe, cap at 200
-    const set = new Set(newTags);
-    for (const t of history) set.add(t);
-    const merged = [...set].slice(0, 200);
-    localStorage.setItem('fre-tags', JSON.stringify(merged));
+    rememberTags(document.getElementById('frm-tags').value);
   }
 
   _setupTagAutocomplete() {
-    const input = document.getElementById('frm-tags');
-    const container = document.getElementById('frm-tags-suggestions');
-    let activeIdx = -1;
-
-    input.addEventListener('input', () => {
-      this._updateTagSuggestions();
-    });
-
-    input.addEventListener('keydown', (e) => {
-      const items = container.querySelectorAll('.frm-suggestion-item');
-      if (!container.classList.contains('open') || items.length === 0) return;
-
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        activeIdx = Math.min(activeIdx + 1, items.length - 1);
-        items.forEach((el, i) => el.classList.toggle('active', i === activeIdx));
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        activeIdx = Math.max(activeIdx - 1, 0);
-        items.forEach((el, i) => el.classList.toggle('active', i === activeIdx));
-      } else if (e.key === 'Tab' || e.key === 'Enter') {
-        if (activeIdx >= 0 && items[activeIdx]) {
-          e.preventDefault();
-          this._acceptTagSuggestion(items[activeIdx].textContent);
-        }
-      }
-    });
-
-    input.addEventListener('blur', () => {
-      // Delay to allow click on suggestion
-      setTimeout(() => {
-        container.classList.remove('open');
-        activeIdx = -1;
-      }, 150);
-    });
-  }
-
-  _updateTagSuggestions() {
-    const input = document.getElementById('frm-tags');
-    const container = document.getElementById('frm-tags-suggestions');
-    const val = input.value;
-    const lastComma = val.lastIndexOf(',');
-    const current = (lastComma >= 0 ? val.slice(lastComma + 1) : val).trim().toLowerCase();
-
-    if (current.length === 0) {
-      container.classList.remove('open');
-      return;
-    }
-
-    // Tags already in the input (to exclude from suggestions)
-    const existing = new Set(val.split(',').map(t => t.trim().toLowerCase()).filter(Boolean));
-    const history = this._loadTagHistory();
-    const matches = history
-      .filter(t => t.startsWith(current) && !existing.has(t))
-      .slice(0, 8);
-
-    if (matches.length === 0) {
-      container.classList.remove('open');
-      return;
-    }
-
-    container.innerHTML = matches.map(t =>
-      `<div class="frm-suggestion-item">${this._escapeHtml(t)}</div>`
-    ).join('');
-    container.classList.add('open');
-
-    container.querySelectorAll('.frm-suggestion-item').forEach(el => {
-      el.addEventListener('mousedown', (e) => {
-        e.preventDefault();
-        this._acceptTagSuggestion(el.textContent);
-      });
-    });
-  }
-
-  _acceptTagSuggestion(tag) {
-    const input = document.getElementById('frm-tags');
-    const container = document.getElementById('frm-tags-suggestions');
-    const val = input.value;
-    const lastComma = val.lastIndexOf(',');
-    const before = lastComma >= 0 ? val.slice(0, lastComma + 1) + ' ' : '';
-    input.value = before + tag + ', ';
-    container.classList.remove('open');
-    input.focus();
+    initTagSuggestions(document.getElementById('frm-tags'));
   }
 
   // --- Live Input ---

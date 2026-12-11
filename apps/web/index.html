@@ -218,19 +218,19 @@
           <button class="sidebar-tab" data-tab="spectrum">Analyzer</button>
         </div>
 
-        <!-- Regions tab (annotations in the code and the JSON format) -->
+        <!-- @shared regions-pane -->
+        <!-- Regions tab (annotations in the code and the file formats). shared/js/regions.js fills the list. -->
         <div class="sidebar-pane active" data-tab="annotations">
-          <div id="annotations-list" class="sidebar-body annotations-list"></div>
-          <div class="annotation-add">
-            <input id="input-annotation-note" type="text" class="input" placeholder="Note for the selected range">
-            <button id="btn-add-annotation" class="btn btn-small">Add region</button>
+          <div class="pane-actions">
+            <button id="btn-add-annotation" data-cmd="annotations.add">Add region</button>
+            <button id="btn-export-all-wavs" data-cmd="annotations.exportAll">Export all</button>
+            <button id="btn-export-annotations" data-cmd="annotations.save">Save list</button>
+            <button id="btn-load-annotations" data-cmd="annotations.load">Load list</button>
           </div>
-          <div class="annotation-actions">
-            <button id="btn-export-annotations" class="btn btn-small" title="Save the region list as JSON">Save list</button>
-            <button id="btn-load-annotations" class="btn btn-small" title="Load a region list from a JSON file">Load list</button>
-            <input type="file" id="annotations-import-input" accept=".json" style="display:none">
-          </div>
+          <div class="sidebar-body" id="annotations-list"></div>
+          <input type="file" id="annotations-import-input" accept=".json" data-only="web" hidden>
         </div>
+        <!-- @end regions-pane -->
 
         <!-- Metadata tab -->
         <div class="sidebar-pane" data-tab="metadata">
@@ -394,7 +394,7 @@
             </div>
             <div class="sub">Time and appearance</div>
             <div class="spec">
-              <div class="spec-row" data-only="desktop">
+              <div class="spec-row">
                 <label class="k" for="tc-offset" title="Correct the recorder's clock, for example a recorder set to UTC">Clock offset</label>
                 <span><select id="tc-offset">
                   <option value="-12">−12 h</option>

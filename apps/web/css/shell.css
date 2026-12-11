@@ -551,3 +551,91 @@ html[data-platform="desktop"] .status button.st-info:hover { background: var(--h
 .nav-win i { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; }
 .nav-win i.l { left: -4px; }
 .nav-win i.r { right: -4px; }
+
+/* ── Regions pane (shared/js/regions.js) ── */
+.pane-actions { flex: none; display: flex; border-bottom: 1px solid var(--rule); }
+.pane-actions button {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  margin: 0;
+  padding: 0 6px;
+  border: 0;
+  border-right: 1px solid var(--rule-soft);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.pane-actions button:last-of-type { border-right: 0; }
+.pane-actions button:hover:not(:disabled) { background: var(--hover); }
+.pane-actions button:disabled { color: var(--ink-3); cursor: default; }
+.app-sidebar .region-list { padding: 0; overflow-y: auto; flex: 1; min-height: 0; }
+.region-empty { margin: 0; padding: 12px; color: var(--ink-3); font-size: 12px; line-height: 1.45; }
+.region-item { padding: 8px 12px 0; border-bottom: 1px solid var(--rule-soft); cursor: pointer; }
+.region-item:hover { background: var(--row); }
+.region-name, .region-name-input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.region-name { cursor: text; }
+.region-name:hover { background: transparent; text-decoration: underline dotted; text-underline-offset: 3px; }
+.region-name-input { padding: 0 4px; margin-left: -5px; width: calc(100% + 10px); border: 1px solid var(--sel); background: var(--paper); outline: 0; }
+.region-range { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; line-height: 18px; }
+.region-clock { margin-left: 10px; color: var(--clock); }
+.region-detail { font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 16px; }
+.region-actions { display: flex; margin: 6px -12px 0; border-top: 1px solid var(--rule-soft); }
+.region-actions button {
+  flex: 1 1 0;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-right: 1px solid var(--rule-soft);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.region-actions button:last-child { border-right: 0; }
+.region-actions button:hover { background: var(--hover); color: var(--ink); }
+.region-actions button.confirm { background: var(--warn); color: var(--on-accent); }
+
+/* ── Tag suggestions (shared/js/tag-suggest.js) ── */
+.tag-suggest {
+  position: fixed;
+  z-index: 3000;
+  box-sizing: border-box;
+  max-height: 184px;
+  overflow-y: auto;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  font-family: var(--font);
+  font-size: 12px;
+  color: var(--ink);
+}
+.tag-suggest[hidden] { display: none; }
+.tag-suggest-item { padding: 0 8px; line-height: 23px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tag-suggest-item:hover, .tag-suggest-item.active { background: var(--ink); color: var(--paper); }

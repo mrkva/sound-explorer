@@ -96,6 +96,8 @@ shared/html/*   →  into both index.html files, between marker comments
 | `js/theme.js` | Theme handling: `data-theme` on `<html>`, stored choice (light, dark, or same as system), follows the system until one is made |
 | `js/readout.js` | The Position and Clock readouts: click (or press G) to type a time, Enter to jump |
 | `js/timeline.js` | The time ruler, the Files and Regions lanes above the spectrogram, and the navigator below it (overview with a draggable, resizable window that replaces the scrollbar). See "Timeline" below |
+| `js/regions.js` | The Regions list in the inspector (`RegionList`): name with inline rename, range, files, Go to / Export WAV / Delete. Adding a region is the same in both apps: it is created from the selection as "Region N" and its name field opens for typing |
+| `js/tag-suggest.js` | Suggestions for the metadata Tags field from tags used before (local storage key `fre-tags`) |
 | `js/fft-core.js` | Window functions (Hann, Hamming, Blackman, etc.), Cooley-Tukey radix-2 FFT, magnitude computation |
 | `js/colormaps.js` | Six colormap definitions (viridis, magma, inferno, grayscale, green, hot) and `buildColorLUT()` for 256-entry RGBA lookup tables |
 | `js/ixml.js` | Parses and serializes iXML metadata embedded in WAV files |
@@ -105,6 +107,7 @@ shared/html/*   →  into both index.html files, between marker comments
 | `css/shell.css` | The application shell grid (one fixed row per region), the transport, the inspector, the status bar, the web menu bar and the shortcuts dialog |
 | `html/transport.html` | The top bar: two rows of ruled cells (open, export, playback, readouts, speed, gain; selection fields, selection actions, zoom) |
 | `html/display-pane.html` | The inspector's Display tab: spectrogram, frequency, audio device, clock offset and theme settings |
+| `html/regions-pane.html` | The inspector's Regions tab: Add region, Export all, Save list, Load list, and the list |
 | `html/timeline.html` | The ruler and the two lanes (gutter label + track each) |
 | `html/navigator.html` | The navigator row: zoom out / zoom in in the gutter, the overview canvas and its window |
 | `html/status.html` | The status bar: panel toggles, session facts, messages |
@@ -117,6 +120,14 @@ These modules do the same job in both apps but are still separate, diverged copi
 | `fft-worker.js` | Web Worker: receives PCM data, applies windowing, computes FFT, returns magnitude spectra in dB |
 | `render-worker.js` | Web Worker: converts FFT magnitudes to spectrogram pixels via colormap LUT, returns ImageBitmap |
 | `live-capture.js` | Captures live audio via `getUserMedia` + AudioWorklet (ScriptProcessor fallback), ring buffer for spectrogram, optional recording to WAV |
+
+### Regions
+
+Regions are called annotations in the code and in the files. Desktop keeps their bounds in seconds, the web app in samples; both render the list through `RegionList` and both save the same JSON (`{ exportedAt, session, annotations: [{ note, sessionStart, sessionEnd (seconds), wallClockStart, wallClockEnd, segments }] }`).
+
+- A list saved by the web app has no file paths in `segments` (a browser never sees them); desktop works the segments out again from the session when it loads one. The web app also still reads the bare array (bounds in samples) that its older versions saved.
+- "Export all" writes one WAV per region: into a chosen folder on desktop, as one ZIP download on the web (`apps/web/js/zip.js`, stored without compression, 4 GB limit) together with `regions.json`.
+- Desktop can also store regions in the WAV files (iXML SYNC_POINTs) or in `session.frm.txt` and loads them from there; the web app does not load regions from files yet.
 
 ### Timeline
 
