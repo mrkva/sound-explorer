@@ -262,7 +262,7 @@ class App {
       this._setStatus('Rebuilding audio for new speed...');
       await this.audio.setPlaybackRate(rate);
       sel.disabled = false;
-      this._setStatus('Ready');
+      this._setStatus(this.audio.sessionWarning ? `\u26A0 ${this.audio.sessionWarning}` : 'Ready');
       this._updateExportSpeedButton(rate);
     });
 
@@ -677,9 +677,9 @@ class App {
       };
       this.spectrogram.computeOverview();
 
-      // Load first file for audio
+      // Load the whole session for audio, in timeline order
       this._setStatus('Preparing audio...');
-      await this.audio.loadFile(wavInfos[0]);
+      await this.audio.loadFile(this.wavInfos);
 
       // Update UI — reset speed to native
       this._populateSpeedSelector();
@@ -692,6 +692,7 @@ class App {
       this._updateUI();
 
       this._reportSessionIntegrity(files.length);
+      if (this.audio.sessionWarning) this._setStatus(`\u26A0 ${this.audio.sessionWarning}`);
       this._showCanvasHint();
     } catch (err) {
       this._setStatus(`Error: ${err.message}`);
